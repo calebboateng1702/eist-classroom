@@ -1,0 +1,1111 @@
+From f23fa686dd66491abb23d3fa0d7d5c728e7a0382 Mon Sep 17 00:00:00 2001
+From: Claude <noreply@anthropic.com>
+Date: Sat, 28 Nov 2026 19:04:38 +0000
+Subject: [PATCH] Add DB-backed rate limiting, bulk student CSV import, tests
+ and CI
+
+---
+ .github/workflows/ci.yml            |  25 +++
+ package.json                        |   3 +-
+ src/app/admin/users/bulk-actions.ts | 226 ++++++++++++++++++++++++++++
+ src/app/admin/users/forms.tsx       | 117 ++++++++++++++
+ src/app/admin/users/page.tsx        |   5 +
+ src/app/attendance/actions.ts       |   9 ++
+ src/app/quizzes/actions.ts          |  15 ++
+ src/lib/auth.ts                     |  19 +--
+ src/lib/bulk-student-import.test.ts | 118 +++++++++++++++
+ src/lib/bulk-student-import.ts      | 220 +++++++++++++++++++++++++++
+ src/lib/rate-limit-window.test.ts   |  52 +++++++
+ src/lib/rate-limit-window.ts        |  59 ++++++++
+ src/lib/rate-limit.ts               |  66 ++++++++
+ 13 files changed, 924 insertions(+), 10 deletions(-)
+ create mode 100644 .github/workflows/ci.yml
+ create mode 100644 src/app/admin/users/bulk-actions.ts
+ create mode 100644 src/lib/bulk-student-import.test.ts
+ create mode 100644 src/lib/bulk-student-import.ts
+ create mode 100644 src/lib/rate-limit-window.test.ts
+ create mode 100644 src/lib/rate-limit-window.ts
+ create mode 100644 src/lib/rate-limit.ts
+
+diff --git a/.github/workflows/ci.yml b/.github/workflows/ci.yml
+new file mode 100644
+index 0000000..b81eac1
+--- /dev/null
++++ b/.github/workflows/ci.yml
+@@ -0,0 +1,25 @@
++name: CI
++
++on:
++  push:
++    branches: [main]
++  pull_request:
++
++jobs:
++  check:
++    runs-on: ubuntu-latest
++    env:
++      DATABASE_URL: postgresql://ci:ci@localhost:5432/ci
++      BETTER_AUTH_SECRET: ci-only-secret-ci-only-secret-ci-only-secret
++      BETTER_AUTH_URL: http://localhost:3000
++    steps:
++      - uses: actions/checkout@v4
++      - uses: actions/setup-node@v4
++        with:
++          node-version: 22
++          cache: npm
++      - run: npm ci
++      - run: npx prisma generate
++      - run: npm run lint
++      - run: npm run typecheck
++      - run: npm test
+diff --git a/package.json b/package.json
+index 0a67040..8031fe7 100644
+--- a/package.json
++++ b/package.json
+@@ -7,7 +7,8 @@
+     "build": "next build",
+     "start": "next start",
+     "lint": "eslint",
+-    "test": "tsx --test src/lib/calendar-schedule.test.ts src/lib/quiz-pdf-import.test.ts",
++    "test": "tsx --test src/lib/calendar-schedule.test.ts src/lib/quiz-pdf-import.test.ts src/lib/rate-limit-window.test.ts src/lib/bulk-student-import.test.ts",
++    "typecheck": "tsc --noEmit",
+     "db:seed": "tsx prisma/seed.ts",
+     "auth:bootstrap-admin": "tsx prisma/bootstrap-admin.ts",
+     "auth:reset-admin-password": "tsx prisma/reset-admin-password.ts"
+diff --git a/src/app/admin/users/bulk-actions.ts b/src/app/admin/users/bulk-actions.ts
+new file mode 100644
+index 0000000..babfd2c
+--- /dev/null
++++ b/src/app/admin/users/bulk-actions.ts
+@@ -0,0 +1,226 @@
++"use server";
++
++import { randomUUID } from "node:crypto";
++import { hashPassword } from "better-auth/crypto";
++import { Prisma } from "../../../../generated/prisma/client";
++import { revalidatePath } from "next/cache";
++import { z } from "zod";
++import { requirePermission } from "@/lib/authorization";
++import {
++  generateTemporaryPassword,
++  MAX_BULK_BYTES,
++  parseStudentCsv,
++} from "@/lib/bulk-student-import";
++import { prisma } from "@/lib/prisma";
++import { checkRateLimit, rateLimitMessage } from "@/lib/rate-limit";
++
++export type BulkCredential = {
++  email: string;
++  firstName: string;
++  lastName: string;
++  studentNumber: string;
++  temporaryPassword: string;
++};
++
++export type BulkProvisionState = {
++  error?: string;
++  errors?: string[];
++  success?: string;
++  credentials?: BulkCredential[];
++};
++
++class BulkImportError extends Error {
++  constructor(message: string) {
++    super(message);
++    this.name = "BulkImportError";
++  }
++}
++
++const HASH_CONCURRENCY = 8;
++
++export async function bulkProvisionStudents(
++  _previousState: BulkProvisionState,
++  formData: FormData,
++): Promise<BulkProvisionState> {
++  const programmeId = z.string().uuid().safeParse(formData.get("programmeId"));
++  if (!programmeId.success) {
++    return { error: "Choose an active programme." };
++  }
++  const file = formData.get("file");
++  if (!(file instanceof File) || file.size === 0) {
++    return { error: "Choose a CSV file to import." };
++  }
++  if (file.size > MAX_BULK_BYTES) {
++    return { error: "The file is too large. Import at most 100 students per file." };
++  }
++
++  try {
++    const actor = await requirePermission("users.manage");
++    const limit = await checkRateLimit("bulk-provision", actor.id, {
++      limit: 5,
++      windowSeconds: 600,
++    });
++    if (!limit.allowed) {
++      return { error: rateLimitMessage(limit.retryAfterSeconds) };
++    }
++
++    const parsed = parseStudentCsv(await file.text());
++    if (!parsed.ok) {
++      return {
++        error: "Nothing was imported. Fix these problems and upload the file again.",
++        errors: parsed.errors,
++      };
++    }
++    const { rows } = parsed;
++
++    const [existingUsers, existingStudents] = await Promise.all([
++      prisma.user.findMany({
++        where: { email: { in: rows.map((row) => row.email) } },
++        select: { email: true },
++      }),
++      prisma.student.findMany({
++        where: { studentNumber: { in: rows.map((row) => row.studentNumber) } },
++        select: { studentNumber: true },
++      }),
++    ]);
++    if (existingUsers.length > 0 || existingStudents.length > 0) {
++      const takenEmails = new Set(existingUsers.map(({ email }) => email));
++      const takenNumbers = new Set(existingStudents.map(({ studentNumber }) => studentNumber));
++      const conflicts = rows.flatMap((row, index) => {
++        const reasons = [
++          takenEmails.has(row.email) ? "email already has an account" : null,
++          takenNumbers.has(row.studentNumber) ? "student number is already in use" : null,
++        ].filter((reason): reason is string => reason !== null);
++        return reasons.length ? [`Row ${index + 2}: ${reasons.join("; ")}.`] : [];
++      });
++      return {
++        error: "Nothing was imported. Some students already exist.",
++        errors: conflicts.slice(0, 20),
++      };
++    }
++
++    const credentials: (BulkCredential & { id: string; passwordHash: string })[] = [];
++    for (let start = 0; start < rows.length; start += HASH_CONCURRENCY) {
++      const chunk = await Promise.all(
++        rows.slice(start, start + HASH_CONCURRENCY).map(async (row) => {
++          const temporaryPassword = generateTemporaryPassword();
++          return {
++            ...row,
++            id: randomUUID(),
++            temporaryPassword,
++            passwordHash: await hashPassword(temporaryPassword),
++          };
++        }),
++      );
++      credentials.push(...chunk);
++    }
++
++    await prisma.$transaction(
++      async (transaction) => {
++        const role = await transaction.role.findUnique({
++          where: { name: "STUDENT" },
++          select: { id: true, permissions: { select: { permissionId: true } } },
++        });
++        if (!role || role.permissions.length === 0) {
++          throw new BulkImportError(
++            "Role permissions are not configured. Run npm run db:seed first.",
++          );
++        }
++        const programme = await transaction.programme.findFirst({
++          where: { id: programmeId.data, isActive: true },
++          select: { id: true },
++        });
++        if (!programme) {
++          throw new BulkImportError("Choose an active programme.");
++        }
++
++        for (const student of credentials) {
++          await transaction.user.create({
++            data: {
++              id: student.id,
++              email: student.email,
++              firstName: student.firstName,
++              lastName: student.lastName,
++              emailVerified: true,
++              status: "ACTIVE",
++              mustChangePassword: true,
++              userRoles: { create: { roleId: role.id } },
++              accounts: {
++                create: {
++                  id: randomUUID(),
++                  accountId: student.id,
++                  providerId: "credential",
++                  password: student.passwordHash,
++                },
++              },
++              studentProfile: {
++                create: {
++                  studentNumber: student.studentNumber,
++                  programmeId: programme.id,
++                },
++              },
++            },
++            select: { id: true },
++          });
++        }
++
++        await transaction.auditLog.createMany({
++          data: [
++            ...credentials.map((student) => ({
++              actorId: actor.id,
++              action: "USER_PROVISIONED",
++              entityType: "User",
++              entityId: student.id,
++              metadata: { role: "STUDENT", email: student.email, via: "BULK_IMPORT" },
++            })),
++            {
++              actorId: actor.id,
++              action: "USER_BULK_PROVISIONED",
++              entityType: "Programme",
++              entityId: programme.id,
++              metadata: { role: "STUDENT", count: credentials.length },
++            },
++          ],
++        });
++      },
++      { timeout: 60_000, maxWait: 10_000 },
++    );
++
++    revalidatePath("/admin/users");
++    revalidatePath("/admin/academics");
++    return {
++      success: `${credentials.length} student account${
++        credentials.length === 1 ? "" : "s"
++      } created. Download the credentials now: passwords are shown once and cannot be recovered.`,
++      credentials: credentials.map(
++        ({ email, firstName, lastName, studentNumber, temporaryPassword }) => ({
++          email,
++          firstName,
++          lastName,
++          studentNumber,
++          temporaryPassword,
++        }),
++      ),
++    };
++  } catch (error) {
++    if (error instanceof BulkImportError) {
++      return { error: error.message };
++    }
++    if (error instanceof Prisma.PrismaClientKnownRequestError) {
++      if (error.code === "P2002") {
++        return {
++          error:
++            "Nothing was imported. An email or student number was taken while importing. Try again.",
++        };
++      }
++      if (error.code === "P2003" || error.code === "P2025") {
++        return { error: "The selected programme is unavailable. Refresh and retry." };
++      }
++    }
++    if (error instanceof Error && error.name === "AuthorizationError") {
++      return { error: "You do not have permission to provision accounts." };
++    }
++    console.error("Bulk student provisioning failed:", error);
++    return { error: "We could not import the students. Nothing was created. Please try again." };
++  }
++}
+diff --git a/src/app/admin/users/forms.tsx b/src/app/admin/users/forms.tsx
+index 685d15a..4491991 100644
+--- a/src/app/admin/users/forms.tsx
++++ b/src/app/admin/users/forms.tsx
+@@ -5,6 +5,7 @@ import {
+   provisionUser,
+   updateUserStatus,
+ } from "@/app/admin/users/actions";
++import { bulkProvisionStudents } from "@/app/admin/users/bulk-actions";
+ import { changePassword } from "@/app/admin/users/password-actions";
+ 
+ type ProgrammeOption = { id: string; code: string; name: string };
+@@ -100,6 +101,122 @@ export function ProvisionUserForm({
+   );
+ }
+ 
++// Spreadsheet apps run cells that start with these characters as formulas.
++function csvCell(value: string) {
++  const safe = /^[=+\-@\t\r]/.test(value) ? `'${value}` : value;
++  return `"${safe.replace(/"/g, '""')}"`;
++}
++
++function downloadCsv(filename: string, rows: string[][]) {
++  const body = rows.map((row) => row.map(csvCell).join(",")).join("\r\n");
++  const url = URL.createObjectURL(new Blob([body], { type: "text/csv;charset=utf-8" }));
++  const link = document.createElement("a");
++  link.href = url;
++  link.download = filename;
++  link.click();
++  URL.revokeObjectURL(url);
++}
++
++export function BulkProvisionStudentsForm({
++  programmes,
++}: {
++  programmes: ProgrammeOption[];
++}) {
++  const [state, formAction, isPending] = useActionState(bulkProvisionStudents, {});
++  return (
++    <section className="rounded-xl border border-slate-200 bg-white p-5 sm:p-6">
++      <h2 className="font-semibold">Import students from a CSV file</h2>
++      <p className="mt-1 text-sm leading-5 text-slate-500">
++        Create up to 100 student accounts at once. The file needs the columns email, firstName,
++        lastName and studentNumber. If any row has a problem, nothing is imported. Verify each
++        email address out of band first, as with single accounts.
++      </p>
++      <button
++        type="button"
++        onClick={() =>
++          downloadCsv("student-import-template.csv", [
++            ["email", "firstName", "lastName", "studentNumber"],
++            ["ama.mensah@example.com", "Ama", "Mensah", "1234567"],
++          ])
++        }
++        className="mt-3 text-sm font-semibold text-blue-800 hover:underline"
++      >
++        Download template
++      </button>
++      <form action={formAction} className="mt-4 grid gap-4 sm:grid-cols-2">
++        <label className="text-sm font-medium text-slate-700">
++          CSV file
++          <input
++            name="file"
++            type="file"
++            accept=".csv,text/csv"
++            required
++            className={fieldClassName}
++          />
++        </label>
++        <label className="text-sm font-medium text-slate-700">
++          Programme (applies to every student in the file)
++          <select name="programmeId" required defaultValue="" className={fieldClassName}>
++            <option value="">Select a programme</option>
++            {programmes.map((programme) => (
++              <option key={programme.id} value={programme.id}>
++                {programme.code} — {programme.name}
++              </option>
++            ))}
++          </select>
++        </label>
++        {state.error ? (
++          <div role="alert" className="rounded-lg bg-red-50 px-3 py-2 text-sm text-red-700 sm:col-span-2">
++            <p>{state.error}</p>
++            {state.errors?.length ? (
++              <ul className="mt-2 list-disc space-y-0.5 pl-5">
++                {state.errors.map((message) => (
++                  <li key={message}>{message}</li>
++                ))}
++              </ul>
++            ) : null}
++          </div>
++        ) : null}
++        {state.success && state.credentials ? (
++          <div role="status" className="rounded-lg bg-emerald-50 px-3 py-3 text-sm text-emerald-900 sm:col-span-2">
++            <p>{state.success}</p>
++            <button
++              type="button"
++              onClick={() => {
++                const credentials = state.credentials ?? [];
++                downloadCsv("student-credentials.csv", [
++                  ["email", "firstName", "lastName", "studentNumber", "temporaryPassword"],
++                  ...credentials.map((row) => [
++                    row.email,
++                    row.firstName,
++                    row.lastName,
++                    row.studentNumber,
++                    row.temporaryPassword,
++                  ]),
++                ]);
++              }}
++              className="mt-3 rounded-lg bg-emerald-700 px-3 py-2 font-semibold text-white hover:bg-emerald-800"
++            >
++              Download credentials CSV
++            </button>
++            <p className="mt-2 text-xs">
++              Deliver each password securely, then delete the file. Students must change their
++              password at first sign-in.
++            </p>
++          </div>
++        ) : null}
++        <button
++          type="submit"
++          disabled={isPending}
++          className="w-fit rounded-lg bg-[#174a7e] px-4 py-2.5 text-sm font-semibold text-white hover:bg-[#103b68] disabled:cursor-wait disabled:opacity-60 sm:col-span-2"
++        >
++          {isPending ? "Importing students..." : "Import students"}
++        </button>
++      </form>
++    </section>
++  );
++}
++
+ export function ChangePasswordForm({
+   isTemporary = false,
+ }: {
+diff --git a/src/app/admin/users/page.tsx b/src/app/admin/users/page.tsx
+index 4d3bab1..7956ebe 100644
+--- a/src/app/admin/users/page.tsx
++++ b/src/app/admin/users/page.tsx
+@@ -3,6 +3,7 @@ import Link from "next/link";
+ import { redirect } from "next/navigation";
+ import { Suspense } from "react";
+ import {
++  BulkProvisionStudentsForm,
+   ProvisionUserForm,
+   UserStatusForm,
+ } from "@/app/admin/users/forms";
+@@ -93,6 +94,10 @@ async function UserManagementContent() {
+           <ProvisionUserForm programmes={programmes} />
+         </div>
+ 
++        <div className="mt-7">
++          <BulkProvisionStudentsForm programmes={programmes} />
++        </div>
++
+         <section className="mt-8">
+           <div className="mb-3 flex items-end justify-between">
+             <div>
+diff --git a/src/app/attendance/actions.ts b/src/app/attendance/actions.ts
+index eed908c..6d8f464 100644
+--- a/src/app/attendance/actions.ts
++++ b/src/app/attendance/actions.ts
+@@ -6,6 +6,7 @@ import { revalidatePath } from "next/cache";
+ import { z } from "zod";
+ import { getCurrentUser } from "@/lib/current-user";
+ import { prisma } from "@/lib/prisma";
++import { checkRateLimit, rateLimitMessage } from "@/lib/rate-limit";
+ 
+ export type AttendanceActionState = {
+   error?: string;
+@@ -555,6 +556,14 @@ export async function submitQrAttendance(tokenValue: string): Promise<Attendance
+       return { error: "Only students can check in using a student QR code." };
+     }
+ 
++    const limit = await checkRateLimit("qr-check-in", user.id, {
++      limit: 10,
++      windowSeconds: 60,
++    });
++    if (!limit.allowed) {
++      return { error: rateLimitMessage(limit.retryAfterSeconds) };
++    }
++
+     const student = await prisma.student.findFirst({
+       where: {
+         userId: user.id,
+diff --git a/src/app/quizzes/actions.ts b/src/app/quizzes/actions.ts
+index 098c45a..5ff1e9a 100644
+--- a/src/app/quizzes/actions.ts
++++ b/src/app/quizzes/actions.ts
+@@ -6,6 +6,7 @@ import { revalidatePath } from "next/cache";
+ import { z } from "zod";
+ import { getCurrentUser } from "@/lib/current-user";
+ import { prisma } from "@/lib/prisma";
++import { checkRateLimit, rateLimitMessage } from "@/lib/rate-limit";
+ 
+ export type QuizActionState = {
+   error?: string;
+@@ -376,6 +377,13 @@ export async function startQuiz(
+     if (!user.permissions.includes("quizzes.take.own")) {
+       throw new QuizActionError("You do not have permission to take quizzes.");
+     }
++    const startLimit = await checkRateLimit("quiz-start", user.id, {
++      limit: 10,
++      windowSeconds: 60,
++    });
++    if (!startLimit.allowed) {
++      throw new QuizActionError(rateLimitMessage(startLimit.retryAfterSeconds));
++    }
+ 
+     const student = await prisma.student.findFirst({
+       where: {
+@@ -658,6 +666,13 @@ export async function submitQuizAnswer(
+     if (!user.permissions.includes("quizzes.take.own")) {
+       throw new QuizActionError("You do not have permission to submit quiz answers.");
+     }
++    const answerLimit = await checkRateLimit("quiz-answer", user.id, {
++      limit: 60,
++      windowSeconds: 60,
++    });
++    if (!answerLimit.allowed) {
++      throw new QuizActionError(rateLimitMessage(answerLimit.retryAfterSeconds));
++    }
+ 
+     const outcome = await prisma.$transaction(
+       async (transaction) => {
+diff --git a/src/lib/auth.ts b/src/lib/auth.ts
+index 802d2e7..64767d5 100644
+--- a/src/lib/auth.ts
++++ b/src/lib/auth.ts
+@@ -72,17 +72,18 @@ export const auth = betterAuth({
+     },
+   },
+   rateLimit: {
+-  enabled: true,
+-  storage: "memory",
+-  window: 60,
+-  max: 100,
+-  customRules: {
+-    "/sign-in/email": {
+-      window: 60,
+-      max: 5,
++    enabled: true,
++    // "memory" is per-instance, so it does not hold on serverless hosting.
++    storage: "database",
++    window: 60,
++    max: 100,
++    customRules: {
++      "/sign-in/email": {
++        window: 60,
++        max: 5,
++      },
+     },
+   },
+-},
+   advanced: {
+     database: {
+       generateId: "uuid",
+diff --git a/src/lib/bulk-student-import.test.ts b/src/lib/bulk-student-import.test.ts
+new file mode 100644
+index 0000000..87f61f8
+--- /dev/null
++++ b/src/lib/bulk-student-import.test.ts
+@@ -0,0 +1,118 @@
++import assert from "node:assert/strict";
++import test from "node:test";
++import {
++  generateTemporaryPassword,
++  MAX_BULK_ROWS,
++  parseCsv,
++  parseStudentCsv,
++} from "@/lib/bulk-student-import";
++
++const header = "email,firstName,lastName,studentNumber";
++
++test("parseCsv handles quotes, escaped quotes, CRLF, BOM and blank lines", () => {
++  const records = parseCsv(
++    '\uFEFFa,b\r\n"x, y","say ""hi"""\r\n\r\n"multi\nline",z\r\n',
++  );
++  assert.deepEqual(records, [
++    ["a", "b"],
++    ["x, y", 'say "hi"'],
++    ["multi\nline", "z"],
++  ]);
++});
++
++test("parseCsv rejects an unterminated quote", () => {
++  assert.throws(() => parseCsv('a,"b\n'), /never closed/);
++});
++
++test("parses students, trims values and lowercases emails", () => {
++  const result = parseStudentCsv(
++    `${header}\n  Ama.Mensah@Example.com , Ama , Mensah , 1234567 \nkofi@example.com,Kofi,Boateng,7654321`,
++  );
++  assert.equal(result.ok, true);
++  if (result.ok) {
++    assert.equal(result.rows.length, 2);
++    assert.deepEqual(result.rows[0], {
++      email: "ama.mensah@example.com",
++      firstName: "Ama",
++      lastName: "Mensah",
++      studentNumber: "1234567",
++    });
++  }
++});
++
++test("accepts common header aliases in any order", () => {
++  const result = parseStudentCsv(
++    "Index Number,Surname,Given Name,Email Address\n1234567,Mensah,Ama,ama@example.com",
++  );
++  assert.equal(result.ok, true);
++  if (result.ok) {
++    assert.equal(result.rows[0].studentNumber, "1234567");
++    assert.equal(result.rows[0].lastName, "Mensah");
++  }
++});
++
++test("reports missing columns", () => {
++  const result = parseStudentCsv("email,firstName\nama@example.com,Ama");
++  assert.equal(result.ok, false);
++  if (!result.ok) {
++    assert.match(result.errors[0], /lastName, studentNumber/);
++  }
++});
++
++test("reports invalid rows with spreadsheet row numbers", () => {
++  const result = parseStudentCsv(
++    `${header}\nama@example.com,Ama,Mensah,1\nnot-an-email,Kofi,,2`,
++  );
++  assert.equal(result.ok, false);
++  if (!result.ok) {
++    assert.equal(result.errors.length, 1);
++    assert.match(result.errors[0], /^Row 3: /);
++    assert.match(result.errors[0], /email is not valid/);
++    assert.match(result.errors[0], /last name is missing/);
++  }
++});
++
++test("rejects duplicate emails and duplicate student numbers (case-insensitive)", () => {
++  const result = parseStudentCsv(
++    `${header}\na@example.com,A,One,AB1\nA@example.com,B,Two,AB2\nc@example.com,C,Three,ab1`,
++  );
++  assert.equal(result.ok, false);
++  if (!result.ok) {
++    assert.deepEqual(result.errors, [
++      "Row 3: email repeats row 2.",
++      "Row 4: student number repeats row 2.",
++    ]);
++  }
++});
++
++test("rejects empty files, header-only files and oversized files", () => {
++  assert.equal(parseStudentCsv("").ok, false);
++  assert.equal(parseStudentCsv(header).ok, false);
++  const tooMany = Array.from(
++    { length: MAX_BULK_ROWS + 1 },
++    (_, index) => `s${index}@example.com,A,B,${index}`,
++  );
++  const result = parseStudentCsv([header, ...tooMany].join("\n"));
++  assert.equal(result.ok, false);
++});
++
++test("caps the number of reported errors", () => {
++  const rows = Array.from({ length: 40 }, () => "bad,,,");
++  const result = parseStudentCsv([header, ...rows].join("\n"));
++  assert.equal(result.ok, false);
++  if (!result.ok) {
++    assert.equal(result.errors.length, 21);
++    assert.match(result.errors[20], /20 more problems/);
++  }
++});
++
++test("temporary passwords are long, spreadsheet-safe and unique", () => {
++  const seen = new Set<string>();
++  for (let index = 0; index < 200; index += 1) {
++    const password = generateTemporaryPassword();
++    assert.match(password, /^[A-HJ-NP-Z2-9]{4}(-[A-HJ-NP-Z2-9]{4}){4}$/);
++    assert.ok(password.length >= 12);
++    seen.add(password);
++  }
++  assert.equal(seen.size, 200);
++});
+diff --git a/src/lib/bulk-student-import.ts b/src/lib/bulk-student-import.ts
+new file mode 100644
+index 0000000..ff159ed
+--- /dev/null
++++ b/src/lib/bulk-student-import.ts
+@@ -0,0 +1,220 @@
++import { randomBytes } from "node:crypto";
++import { z } from "zod";
++
++export const MAX_BULK_ROWS = 100;
++export const MAX_BULK_BYTES = 128 * 1024;
++const MAX_REPORTED_ERRORS = 20;
++
++export type StudentImportRow = {
++  email: string;
++  firstName: string;
++  lastName: string;
++  studentNumber: string;
++};
++
++export type StudentImportResult =
++  | { ok: true; rows: StudentImportRow[] }
++  | { ok: false; errors: string[] };
++
++/** Minimal RFC 4180 parser: quotes, escaped quotes, CRLF, BOM, blank lines. */
++export function parseCsv(input: string): string[][] {
++  const text = input.replace(/^\uFEFF/, "");
++  const records: string[][] = [];
++  let record: string[] = [];
++  let field = "";
++  let inQuotes = false;
++  let fieldWasQuoted = false;
++
++  const endField = () => {
++    record.push(field);
++    field = "";
++    fieldWasQuoted = false;
++  };
++  const endRecord = () => {
++    endField();
++    if (record.length > 1 || record[0].trim() !== "" || fieldWasQuoted) {
++      records.push(record);
++    }
++    record = [];
++  };
++
++  for (let index = 0; index < text.length; index += 1) {
++    const char = text[index];
++
++    if (inQuotes) {
++      if (char === '"') {
++        if (text[index + 1] === '"') {
++          field += '"';
++          index += 1;
++        } else {
++          inQuotes = false;
++        }
++      } else {
++        field += char;
++      }
++      continue;
++    }
++
++    if (char === '"' && field === "") {
++      inQuotes = true;
++      fieldWasQuoted = true;
++    } else if (char === ",") {
++      endField();
++    } else if (char === "\n" || char === "\r") {
++      if (char === "\r" && text[index + 1] === "\n") {
++        index += 1;
++      }
++      endRecord();
++    } else {
++      field += char;
++    }
++  }
++
++  if (inQuotes) {
++    throw new Error("The CSV has a quoted value that is never closed.");
++  }
++  if (field !== "" || record.length > 0) {
++    endRecord();
++  }
++  return records;
++}
++
++const columnAliases: Record<keyof StudentImportRow, string[]> = {
++  email: ["email", "emailaddress"],
++  firstName: ["firstname", "givenname", "forename"],
++  lastName: ["lastname", "surname", "familyname"],
++  studentNumber: ["studentnumber", "studentno", "studentid", "indexnumber", "indexno"],
++};
++
++function normaliseHeader(value: string) {
++  return value.toLowerCase().replace(/[^a-z0-9]/g, "");
++}
++
++const rowSchema = z.object({
++  email: z
++    .string()
++    .trim()
++    .max(254, "email is too long")
++    .email("email is not valid")
++    .transform((value) => value.toLowerCase()),
++  firstName: z.string().trim().min(1, "first name is missing").max(80, "first name is too long"),
++  lastName: z.string().trim().min(1, "last name is missing").max(80, "last name is too long"),
++  studentNumber: z
++    .string()
++    .trim()
++    .min(1, "student number is missing")
++    .max(40, "student number is too long"),
++});
++
++export function parseStudentCsv(input: string): StudentImportResult {
++  let records: string[][];
++  try {
++    records = parseCsv(input);
++  } catch (error) {
++    return {
++      ok: false,
++      errors: [error instanceof Error ? error.message : "The CSV could not be read."],
++    };
++  }
++
++  if (records.length === 0) {
++    return { ok: false, errors: ["The file is empty."] };
++  }
++
++  const headers = records[0].map(normaliseHeader);
++  const columnIndex = {} as Record<keyof StudentImportRow, number>;
++  const missing: string[] = [];
++  for (const key of Object.keys(columnAliases) as (keyof StudentImportRow)[]) {
++    const index = headers.findIndex((header) => columnAliases[key].includes(header));
++    if (index === -1) {
++      missing.push(key);
++    }
++    columnIndex[key] = index;
++  }
++  if (missing.length > 0) {
++    return {
++      ok: false,
++      errors: [
++        `Missing column${missing.length > 1 ? "s" : ""}: ${missing.join(", ")}. ` +
++          "The header row must contain email, firstName, lastName and studentNumber.",
++      ],
++    };
++  }
++
++  const dataRecords = records.slice(1);
++  if (dataRecords.length === 0) {
++    return { ok: false, errors: ["The file has a header row but no students."] };
++  }
++  if (dataRecords.length > MAX_BULK_ROWS) {
++    return {
++      ok: false,
++      errors: [
++        `The file has ${dataRecords.length} students. Import at most ${MAX_BULK_ROWS} at a time.`,
++      ],
++    };
++  }
++
++  const errors: string[] = [];
++  const rows: StudentImportRow[] = [];
++  const seenEmails = new Map<string, number>();
++  const seenNumbers = new Map<string, number>();
++
++  dataRecords.forEach((record, offset) => {
++    const rowNumber = offset + 2; // header is row 1, as in a spreadsheet
++    const parsed = rowSchema.safeParse({
++      email: record[columnIndex.email] ?? "",
++      firstName: record[columnIndex.firstName] ?? "",
++      lastName: record[columnIndex.lastName] ?? "",
++      studentNumber: record[columnIndex.studentNumber] ?? "",
++    });
++
++    if (!parsed.success) {
++      const reasons = [...new Set(parsed.error.issues.map((issue) => issue.message))];
++      errors.push(`Row ${rowNumber}: ${reasons.join("; ")}.`);
++      return;
++    }
++
++    const emailRow = seenEmails.get(parsed.data.email);
++    if (emailRow !== undefined) {
++      errors.push(`Row ${rowNumber}: email repeats row ${emailRow}.`);
++      return;
++    }
++    const numberKey = parsed.data.studentNumber.toLowerCase();
++    const numberRow = seenNumbers.get(numberKey);
++    if (numberRow !== undefined) {
++      errors.push(`Row ${rowNumber}: student number repeats row ${numberRow}.`);
++      return;
++    }
++
++    seenEmails.set(parsed.data.email, rowNumber);
++    seenNumbers.set(numberKey, rowNumber);
++    rows.push(parsed.data);
++  });
++
++  if (errors.length > 0) {
++    const shown = errors.slice(0, MAX_REPORTED_ERRORS);
++    if (errors.length > shown.length) {
++      shown.push(`...and ${errors.length - shown.length} more problems.`);
++    }
++    return { ok: false, errors: shown };
++  }
++
++  return { ok: true, rows };
++}
++
++const PASSWORD_ALPHABET = "ABCDEFGHJKLMNPQRSTUVWXYZ23456789"; // 32 symbols, no 0/O/1/I
++
++/**
++ * 100-bit random password in five dash-separated groups. It always starts with
++ * a letter and never contains characters a spreadsheet treats as a formula,
++ * so it survives being opened in Excel or Sheets and is easy to type.
++ */
++export function generateTemporaryPassword() {
++  const bytes = randomBytes(20);
++  const symbols = Array.from(bytes, (byte) => PASSWORD_ALPHABET[byte & 31]);
++  const groups: string[] = [];
++  for (let index = 0; index < symbols.length; index += 4) {
++    groups.push(symbols.slice(index, index + 4).join(""));
++  }
++  return groups.join("-");
++}
+diff --git a/src/lib/rate-limit-window.test.ts b/src/lib/rate-limit-window.test.ts
+new file mode 100644
+index 0000000..25f9a80
+--- /dev/null
++++ b/src/lib/rate-limit-window.test.ts
+@@ -0,0 +1,52 @@
++import assert from "node:assert/strict";
++import test from "node:test";
++import { evaluateWindow } from "@/lib/rate-limit-window";
++
++const rule = { limit: 3, windowSeconds: 60 };
++
++test("allows the first request and opens a window", () => {
++  const decision = evaluateWindow(null, 1_000_000, rule);
++  assert.equal(decision.allowed, true);
++  assert.deepEqual(decision.next, { count: 1, windowStart: 1_000_000 });
++});
++
++test("counts requests up to the limit then blocks", () => {
++  let row = evaluateWindow(null, 1_000_000, rule).next;
++  for (let attempt = 2; attempt <= 3; attempt += 1) {
++    const decision = evaluateWindow(row, 1_000_000 + attempt * 1000, rule);
++    assert.equal(decision.allowed, true);
++    row = decision.next;
++  }
++  const blocked = evaluateWindow(row, 1_010_000, rule);
++  assert.equal(blocked.allowed, false);
++  assert.equal(blocked.retryAfterSeconds, 50);
++  assert.deepEqual(blocked.next, row);
++});
++
++test("blocked requests do not extend the window", () => {
++  const row = { count: 3, windowStart: 1_000_000 };
++  const first = evaluateWindow(row, 1_030_000, rule);
++  const second = evaluateWindow(first.next, 1_059_000, rule);
++  assert.equal(first.allowed, false);
++  assert.equal(second.allowed, false);
++  assert.equal(second.retryAfterSeconds, 1);
++});
++
++test("opens a fresh window once the old one has expired", () => {
++  const row = { count: 3, windowStart: 1_000_000 };
++  const decision = evaluateWindow(row, 1_060_000, rule);
++  assert.equal(decision.allowed, true);
++  assert.deepEqual(decision.next, { count: 1, windowStart: 1_060_000 });
++});
++
++test("treats a window start in the future (clock skew) as expired", () => {
++  const decision = evaluateWindow({ count: 3, windowStart: 2_000_000 }, 1_000_000, rule);
++  assert.equal(decision.allowed, true);
++  assert.equal(decision.next.count, 1);
++});
++
++test("a freshly inserted placeholder row (count 0, start 0) is allowed", () => {
++  const decision = evaluateWindow({ count: 0, windowStart: 0 }, 5_000, rule);
++  assert.equal(decision.allowed, true);
++  assert.deepEqual(decision.next, { count: 1, windowStart: 5_000 });
++});
+diff --git a/src/lib/rate-limit-window.ts b/src/lib/rate-limit-window.ts
+new file mode 100644
+index 0000000..c8bc76c
+--- /dev/null
++++ b/src/lib/rate-limit-window.ts
+@@ -0,0 +1,59 @@
++export type RateLimitRule = {
++  /** Maximum allowed requests inside one window. */
++  limit: number;
++  windowSeconds: number;
++};
++
++export type RateLimitRow = {
++  count: number;
++  /** Start of the current window, in epoch milliseconds (stored in `RateLimit.lastRequest`). */
++  windowStart: number;
++};
++
++export type RateLimitDecision = {
++  allowed: boolean;
++  retryAfterSeconds: number;
++  next: RateLimitRow;
++};
++
++/**
++ * Fixed-window decision. Pure so it can be unit tested without a database.
++ * Rejected requests do not extend the window or increase the count.
++ */
++export function evaluateWindow(
++  existing: RateLimitRow | null,
++  nowMs: number,
++  rule: RateLimitRule,
++): RateLimitDecision {
++  const windowMs = rule.windowSeconds * 1000;
++  const windowOpen =
++    existing !== null &&
++    existing.windowStart > 0 &&
++    nowMs >= existing.windowStart &&
++    nowMs - existing.windowStart < windowMs;
++
++  if (!windowOpen || existing === null) {
++    return {
++      allowed: true,
++      retryAfterSeconds: 0,
++      next: { count: 1, windowStart: nowMs },
++    };
++  }
++
++  if (existing.count >= rule.limit) {
++    return {
++      allowed: false,
++      retryAfterSeconds: Math.max(
++        1,
++        Math.ceil((existing.windowStart + windowMs - nowMs) / 1000),
++      ),
++      next: existing,
++    };
++  }
++
++  return {
++    allowed: true,
++    retryAfterSeconds: 0,
++    next: { count: existing.count + 1, windowStart: existing.windowStart },
++  };
++}
+diff --git a/src/lib/rate-limit.ts b/src/lib/rate-limit.ts
+new file mode 100644
+index 0000000..9d21389
+--- /dev/null
++++ b/src/lib/rate-limit.ts
+@@ -0,0 +1,66 @@
++import { randomUUID } from "node:crypto";
++import { prisma } from "@/lib/prisma";
++import {
++  evaluateWindow,
++  type RateLimitRule,
++} from "@/lib/rate-limit-window";
++
++export type { RateLimitRule };
++
++export function rateLimitMessage(retryAfterSeconds: number) {
++  return `Too many attempts. Try again in ${retryAfterSeconds} second${
++    retryAfterSeconds === 1 ? "" : "s"
++  }.`;
++}
++
++/**
++ * Database-backed fixed-window limiter for server actions. Better Auth's own
++ * limiter only covers /api/auth/*, so actions need this. Rows live in the
++ * existing `RateLimit` table under an `action:` key prefix, and the row is
++ * locked while deciding so concurrent requests are counted correctly across
++ * serverless instances.
++ */
++export async function checkRateLimit(
++  name: string,
++  subject: string,
++  rule: RateLimitRule,
++) {
++  const key = `action:${name}:${subject}`;
++
++  return prisma.$transaction(async (transaction) => {
++    await transaction.$executeRaw`
++      INSERT INTO "RateLimit" ("id", "key", "count", "lastRequest")
++      VALUES (${randomUUID()}, ${key}, 0, 0)
++      ON CONFLICT ("key") DO NOTHING
++    `;
++
++    const rows = await transaction.$queryRaw<
++      { count: number; lastRequest: bigint }[]
++    >`
++      SELECT "count", "lastRequest" FROM "RateLimit"
++      WHERE "key" = ${key}
++      FOR UPDATE
++    `;
++
++    const row = rows[0];
++    const decision = evaluateWindow(
++      row ? { count: row.count, windowStart: Number(row.lastRequest) } : null,
++      Date.now(),
++      rule,
++    );
++
++    if (decision.allowed) {
++      await transaction.$executeRaw`
++        UPDATE "RateLimit"
++        SET "count" = ${decision.next.count},
++            "lastRequest" = ${BigInt(decision.next.windowStart)}
++        WHERE "key" = ${key}
++      `;
++    }
++
++    return {
++      allowed: decision.allowed,
++      retryAfterSeconds: decision.retryAfterSeconds,
++    };
++  });
++}
+-- 
+2.43.0
+

@@ -57,7 +57,7 @@ export async function bulkProvisionStudents(
   try {
     const actor = await requirePermission("users.manage");
     const limit = await checkRateLimit("bulk-provision", actor.id, {
-      limit: 5,
+      limit: 20,
       windowSeconds: 600,
     });
     if (!limit.allowed) {
