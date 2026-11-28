@@ -32,9 +32,24 @@ async function AuthenticatedHome() {
   if (!user) {
     redirect("/login");
   }
-  const unreadNotifications = await prisma.notification.count({
-    where: { userId: user.id, readAt: null },
-  });
+  const [unreadNotifications, recentNotifications] = await Promise.all([
+    prisma.notification.count({
+      where: { userId: user.id, readAt: null },
+    }),
+    prisma.notification.findMany({
+      where: { userId: user.id },
+      select: {
+        id: true,
+        type: true,
+        title: true,
+        message: true,
+        readAt: true,
+        createdAt: true,
+      },
+      orderBy: { createdAt: "desc" },
+      take: 4,
+    }),
+  ]);
 
   const displayName = `${user.firstName} ${user.lastName}`.trim();
   const roleNames = user.roles.map((role) =>
@@ -131,10 +146,10 @@ async function AuthenticatedHome() {
   ].filter((link) => link.enabled);
 
   return (
-    <div className="min-h-screen bg-[#f5f7fa] text-slate-900">
-      <aside className="fixed inset-y-0 left-0 hidden w-64 flex-col overflow-y-auto border-r border-slate-200 bg-white px-5 py-6 lg:flex">
+    <div className="min-h-screen bg-[radial-gradient(ellipse_at_top_right,_rgba(219,234,254,0.48),_transparent_34%),#f4f7fb] text-slate-900">
+      <aside className="fixed inset-y-0 left-0 hidden w-64 flex-col overflow-y-auto border-r border-slate-200/80 bg-white/90 px-5 py-6 shadow-[8px_0_32px_-28px_rgba(15,23,42,0.24)] backdrop-blur-xl lg:flex">
         <Link href="/" className="flex items-center gap-3" aria-label="EIST Classroom home">
-          <span className="flex size-11 items-center justify-center rounded-xl bg-[#102a43] text-white">
+          <span className="flex size-11 items-center justify-center rounded-2xl bg-gradient-to-br from-[#174a7e] to-[#102a43] text-white shadow-lg shadow-blue-950/15">
             <GraduationCap size={23} aria-hidden="true" />
           </span>
           <span>
@@ -150,14 +165,14 @@ async function AuthenticatedHome() {
           <Link
             href="/"
             aria-current="page"
-            className="flex items-center gap-3 rounded-lg bg-blue-50 px-3 py-2.5 text-sm font-semibold text-[#174a7e]"
+            className="flex items-center gap-3 rounded-xl bg-blue-50 px-3 py-2.5 text-sm font-semibold text-[#174a7e] shadow-sm shadow-blue-900/5"
           >
             <LayoutDashboard size={18} aria-hidden="true" />
             Overview
           </Link>
           <Link
             href="/notifications"
-            className="mt-1 flex items-center justify-between rounded-lg px-3 py-2.5 text-sm text-slate-600 transition hover:bg-slate-50 hover:text-slate-900"
+            className="mt-1 flex items-center justify-between rounded-xl px-3 py-2.5 text-sm text-slate-600 transition hover:bg-slate-50 hover:text-slate-900"
           >
             <span className="flex items-center gap-3">
               <Bell size={18} aria-hidden="true" />
@@ -171,7 +186,7 @@ async function AuthenticatedHome() {
           </Link>
           <Link
             href="/settings"
-            className="mt-1 flex items-center gap-3 rounded-lg px-3 py-2.5 text-sm text-slate-600 transition hover:bg-slate-50 hover:text-slate-900"
+            className="mt-1 flex items-center gap-3 rounded-xl px-3 py-2.5 text-sm text-slate-600 transition hover:bg-slate-50 hover:text-slate-900"
           >
             <Settings2 size={18} aria-hidden="true" />
             Account settings
@@ -277,7 +292,7 @@ async function AuthenticatedHome() {
           ) : null}
         </nav>
 
-        <div className="mt-auto rounded-xl border border-slate-200 bg-slate-50 p-4">
+        <div className="mt-auto rounded-2xl border border-slate-200/80 bg-gradient-to-br from-slate-50 to-blue-50/60 p-4">
           <div className="mb-2 flex items-center gap-2 text-xs font-semibold text-slate-700">
             <ShieldCheck size={16} className="text-emerald-700" aria-hidden="true" />
             Protected workspace
@@ -289,7 +304,7 @@ async function AuthenticatedHome() {
       </aside>
 
       <div className="lg:pl-64">
-        <header className="flex min-h-16 items-center justify-between border-b border-slate-200 bg-white px-5 sm:px-8">
+        <header className="sticky top-0 z-20 flex min-h-16 items-center justify-between border-b border-slate-200/80 bg-white/85 px-5 backdrop-blur-xl sm:px-8">
           <div>
             <p className="text-xs text-slate-500">EIST CLASSROOM</p>
             <p className="text-sm font-semibold">Overview</p>
@@ -302,7 +317,7 @@ async function AuthenticatedHome() {
                   ? `Notifications, ${unreadNotifications} unread`
                   : "Notifications"
               }
-              className="relative rounded-lg p-2 text-slate-600 transition hover:bg-slate-100 hover:text-slate-900"
+              className="relative rounded-xl p-2.5 text-slate-600 transition hover:bg-slate-100 hover:text-slate-900"
             >
               <Bell size={19} aria-hidden="true" />
               {unreadNotifications > 0 ? (
@@ -314,7 +329,7 @@ async function AuthenticatedHome() {
             <Link
               href="/settings"
               aria-label="Account settings"
-              className="rounded-lg p-2 text-slate-600 transition hover:bg-slate-100 hover:text-slate-900"
+              className="rounded-xl p-2.5 text-slate-600 transition hover:bg-slate-100 hover:text-slate-900"
             >
               <Settings2 size={19} aria-hidden="true" />
             </Link>
@@ -331,7 +346,7 @@ async function AuthenticatedHome() {
         {mobileQuickLinks.length ? (
           <nav
             aria-label="Quick navigation"
-            className="flex gap-2 overflow-x-auto border-b border-slate-200 bg-white px-5 py-3 lg:hidden sm:px-8"
+            className="flex gap-2 overflow-x-auto border-b border-slate-200/80 bg-white/80 px-5 py-3 backdrop-blur-xl lg:hidden sm:px-8"
           >
             {mobileQuickLinks.map((link) => (
               <Link
@@ -345,20 +360,20 @@ async function AuthenticatedHome() {
           </nav>
         ) : null}
 
-        <main className="mx-auto max-w-6xl px-5 py-8 sm:px-8 sm:py-10">
-          <section className="relative isolate overflow-hidden rounded-2xl bg-gradient-to-br from-[#102a43] via-[#174a7e] to-[#0d2642] p-6 text-white shadow-xl sm:p-9">
+        <main className="mx-auto max-w-6xl px-5 py-7 sm:px-8 sm:py-10">
+          <section className="relative isolate overflow-hidden rounded-[2rem] bg-gradient-to-br from-[#102a43] via-[#174a7e] to-[#0d2642] p-6 text-white shadow-[0_24px_70px_-34px_rgba(16,42,67,0.72)] ring-1 ring-white/10 sm:p-10">
             <div
               aria-hidden="true"
-              className="absolute -right-20 -top-24 size-72 rounded-full border-[34px] border-white/[0.06]"
+              className="absolute -right-20 -top-24 size-72 rounded-full border-[34px] border-white/[0.06] sm:size-96"
             />
             <div className="relative z-10 max-w-2xl">
-              <p className="mb-3 text-xs font-semibold uppercase tracking-[0.18em] text-blue-200">
+              <p className="mb-3 inline-flex rounded-full border border-white/15 bg-white/[0.08] px-3 py-1.5 text-[11px] font-semibold uppercase tracking-[0.18em] text-blue-100">
                 Your learning workspace
               </p>
-              <h1 className="text-2xl font-semibold tracking-tight sm:text-3xl">
+              <h1 className="text-3xl font-semibold tracking-tight sm:text-4xl">
                 Welcome, {user.firstName}.
               </h1>
-              <p className="mt-3 max-w-xl text-sm leading-6 text-blue-100">
+              <p className="mt-3 max-w-xl text-sm leading-7 text-blue-100 sm:text-base">
                 Access your courses and the learning activities enabled for your classes.
               </p>
               <div className="mt-6 flex flex-wrap gap-2">
@@ -378,15 +393,80 @@ async function AuthenticatedHome() {
                 )}
               </div>
             </div>
-            <div className="mt-8 hidden justify-end sm:flex" aria-hidden="true">
-              <GraduationCap size={92} strokeWidth={1} className="text-white/20" />
+            <div className="absolute bottom-8 right-10 hidden size-36 items-center justify-center rounded-[2rem] border border-white/10 bg-white/[0.06] shadow-inner sm:flex" aria-hidden="true">
+              <GraduationCap size={76} strokeWidth={1} className="text-white/30" />
             </div>
           </section>
+
+          {recentNotifications.length ? (
+            <section className="mt-8" aria-labelledby="latest-notifications-heading">
+              <div className="mb-3 flex items-center justify-between gap-3">
+                <div>
+                  <h2
+                    id="latest-notifications-heading"
+                    className="text-lg font-semibold tracking-tight"
+                  >
+                    Latest notifications
+                  </h2>
+                  <p className="mt-1 text-sm text-slate-500">
+                    New course work and updates for you.
+                  </p>
+                </div>
+                <Link
+                  href="/notifications"
+                  className="text-sm font-semibold text-[#174a7e] hover:underline"
+                >
+                  View all
+                </Link>
+              </div>
+              <ul className="grid gap-3 sm:grid-cols-2">
+                {recentNotifications.map((notification) => (
+                  <li key={notification.id}>
+                    <Link
+                      href={notificationDestination(notification.type)}
+                      className={`block h-full rounded-xl border p-4 transition hover:border-blue-300 hover:bg-blue-50/60 ${
+                        notification.readAt
+                          ? "border-slate-200 bg-white"
+                          : "border-blue-200 bg-blue-50/50"
+                      }`}
+                    >
+                      <div className="flex items-start gap-3">
+                        {!notification.readAt ? (
+                          <span
+                            aria-label="Unread"
+                            className="mt-1.5 size-2 shrink-0 rounded-full bg-blue-700"
+                          />
+                        ) : (
+                          <Bell
+                            size={15}
+                            aria-hidden="true"
+                            className="mt-1 shrink-0 text-slate-400"
+                          />
+                        )}
+                        <div className="min-w-0">
+                          <p className="text-sm font-semibold text-slate-900">
+                            {notification.title}
+                          </p>
+                          <p className="mt-1 line-clamp-2 text-sm leading-5 text-slate-600">
+                            {notification.message}
+                          </p>
+                          <p className="mt-2 text-xs text-slate-400">
+                            {notification.type.replaceAll("_", " ")} ·{" "}
+                            {formatNotificationDate(notification.createdAt)}
+                          </p>
+                        </div>
+                      </div>
+                    </Link>
+                  </li>
+                ))}
+              </ul>
+            </section>
+          ) : null}
 
           <section className="mt-9">
             <div className="mb-4 flex items-end justify-between">
               <div>
-                <h2 className="text-lg font-semibold">Your classroom</h2>
+                <h2 className="text-xl font-semibold tracking-tight">Your classroom</h2>
                 <p className="mt-1 text-sm text-slate-500">
                   Open your courses and learning tools.
                 </p>
@@ -396,7 +476,7 @@ async function AuthenticatedHome() {
               {canUseAttendance ? (
                 <Link
                   href="/attendance"
-                  className="group rounded-xl border border-slate-200 bg-white p-5 transition duration-200 hover:-translate-y-0.5 hover:border-blue-300 hover:shadow-lg focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#174a7e]"
+                  className="group rounded-2xl border border-slate-200/80 bg-white/90 p-5 shadow-sm shadow-slate-900/[0.025] transition duration-200 hover:-translate-y-1 hover:border-blue-200 hover:shadow-xl hover:shadow-blue-950/[0.06] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#174a7e]"
                 >
                   <div className="flex items-center justify-between">
                     <span className="flex size-10 items-center justify-center rounded-lg bg-blue-50 text-[#174a7e]">
@@ -413,7 +493,7 @@ async function AuthenticatedHome() {
               {canViewCalendar ? (
                 <Link
                   href="/calendar"
-                  className="group rounded-xl border border-slate-200 bg-white p-5 transition duration-200 hover:-translate-y-0.5 hover:border-blue-300 hover:shadow-lg focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#174a7e]"
+                  className="group rounded-2xl border border-slate-200/80 bg-white/90 p-5 shadow-sm shadow-slate-900/[0.025] transition duration-200 hover:-translate-y-1 hover:border-blue-200 hover:shadow-xl hover:shadow-blue-950/[0.06] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#174a7e]"
                 >
                   <div className="flex items-center justify-between">
                     <span className="flex size-10 items-center justify-center rounded-lg bg-blue-50 text-[#174a7e]">
@@ -430,7 +510,7 @@ async function AuthenticatedHome() {
               {canViewTimetable ? (
                 <Link
                   href="/timetable"
-                  className="group rounded-xl border border-slate-200 bg-white p-5 transition duration-200 hover:-translate-y-0.5 hover:border-blue-300 hover:shadow-lg focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#174a7e]"
+                  className="group rounded-2xl border border-slate-200/80 bg-white/90 p-5 shadow-sm shadow-slate-900/[0.025] transition duration-200 hover:-translate-y-1 hover:border-blue-200 hover:shadow-xl hover:shadow-blue-950/[0.06] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#174a7e]"
                 >
                   <div className="flex items-center justify-between">
                     <span className="flex size-10 items-center justify-center rounded-lg bg-blue-50 text-[#174a7e]">
@@ -447,7 +527,7 @@ async function AuthenticatedHome() {
               {canViewCourses ? (
                 <Link
                   href="/courses"
-                  className="group rounded-xl border border-slate-200 bg-white p-5 transition duration-200 hover:-translate-y-0.5 hover:border-blue-300 hover:shadow-lg focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#174a7e]"
+                  className="group rounded-2xl border border-slate-200/80 bg-white/90 p-5 shadow-sm shadow-slate-900/[0.025] transition duration-200 hover:-translate-y-1 hover:border-blue-200 hover:shadow-xl hover:shadow-blue-950/[0.06] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#174a7e]"
                 >
                   <div className="flex items-center justify-between">
                     <span className="flex size-10 items-center justify-center rounded-lg bg-blue-50 text-[#174a7e]">
@@ -464,7 +544,7 @@ async function AuthenticatedHome() {
               {canUseAssignments ? (
                 <Link
                   href="/assignments"
-                  className="group rounded-xl border border-slate-200 bg-white p-5 transition duration-200 hover:-translate-y-0.5 hover:border-blue-300 hover:shadow-lg focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#174a7e]"
+                  className="group rounded-2xl border border-slate-200/80 bg-white/90 p-5 shadow-sm shadow-slate-900/[0.025] transition duration-200 hover:-translate-y-1 hover:border-blue-200 hover:shadow-xl hover:shadow-blue-950/[0.06] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#174a7e]"
                 >
                   <div className="flex items-center justify-between">
                     <span className="flex size-10 items-center justify-center rounded-lg bg-blue-50 text-[#174a7e]">
@@ -481,7 +561,7 @@ async function AuthenticatedHome() {
               {canUseQuizzes ? (
                 <Link
                   href="/quizzes"
-                  className="group rounded-xl border border-slate-200 bg-white p-5 transition duration-200 hover:-translate-y-0.5 hover:border-blue-300 hover:shadow-lg focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#174a7e]"
+                  className="group rounded-2xl border border-slate-200/80 bg-white/90 p-5 shadow-sm shadow-slate-900/[0.025] transition duration-200 hover:-translate-y-1 hover:border-blue-200 hover:shadow-xl hover:shadow-blue-950/[0.06] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#174a7e]"
                 >
                   <div className="flex items-center justify-between">
                     <span className="flex size-10 items-center justify-center rounded-lg bg-blue-50 text-[#174a7e]">
@@ -498,7 +578,7 @@ async function AuthenticatedHome() {
               {canUseMaterials ? (
                 <Link
                   href="/materials"
-                  className="group rounded-xl border border-slate-200 bg-white p-5 transition duration-200 hover:-translate-y-0.5 hover:border-blue-300 hover:shadow-lg focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#174a7e]"
+                  className="group rounded-2xl border border-slate-200/80 bg-white/90 p-5 shadow-sm shadow-slate-900/[0.025] transition duration-200 hover:-translate-y-1 hover:border-blue-200 hover:shadow-xl hover:shadow-blue-950/[0.06] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#174a7e]"
                 >
                   <div className="flex items-center justify-between">
                     <span className="flex size-10 items-center justify-center rounded-lg bg-blue-50 text-[#174a7e]">
@@ -515,7 +595,7 @@ async function AuthenticatedHome() {
               {canViewReports ? (
                 <Link
                   href="/reports"
-                  className="group rounded-xl border border-slate-200 bg-white p-5 transition duration-200 hover:-translate-y-0.5 hover:border-blue-300 hover:shadow-lg focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#174a7e]"
+                  className="group rounded-2xl border border-slate-200/80 bg-white/90 p-5 shadow-sm shadow-slate-900/[0.025] transition duration-200 hover:-translate-y-1 hover:border-blue-200 hover:shadow-xl hover:shadow-blue-950/[0.06] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#174a7e]"
                 >
                   <div className="flex items-center justify-between">
                     <span className="flex size-10 items-center justify-center rounded-lg bg-blue-50 text-[#174a7e]">
@@ -532,7 +612,7 @@ async function AuthenticatedHome() {
               {canViewAnnouncements ? (
                 <Link
                   href="/announcements"
-                  className="group rounded-xl border border-slate-200 bg-white p-5 transition duration-200 hover:-translate-y-0.5 hover:border-blue-300 hover:shadow-lg focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#174a7e]"
+                  className="group rounded-2xl border border-slate-200/80 bg-white/90 p-5 shadow-sm shadow-slate-900/[0.025] transition duration-200 hover:-translate-y-1 hover:border-blue-200 hover:shadow-xl hover:shadow-blue-950/[0.06] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#174a7e]"
                 >
                   <div className="flex items-center justify-between">
                     <span className="flex size-10 items-center justify-center rounded-lg bg-blue-50 text-[#174a7e]">
@@ -576,4 +656,28 @@ function WorkspaceLoading() {
       <p className="text-sm text-slate-500">Loading your secure workspace...</p>
     </main>
   );
+}
+
+function notificationDestination(type: string) {
+  switch (type) {
+    case "ASSIGNMENT":
+      return "/assignments";
+    case "QUIZ":
+      return "/quizzes";
+    case "GENERAL":
+      return "/materials";
+    case "ATTENDANCE":
+      return "/attendance";
+    case "ANNOUNCEMENT":
+      return "/announcements";
+    default:
+      return "/notifications";
+  }
+}
+
+function formatNotificationDate(value: Date) {
+  return new Intl.DateTimeFormat("en-GH", {
+    dateStyle: "medium",
+    timeZone: "Africa/Accra",
+  }).format(value);
 }

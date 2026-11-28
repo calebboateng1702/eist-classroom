@@ -7,6 +7,11 @@ import { getCurrentUser } from "@/lib/current-user";
 import { prisma } from "@/lib/prisma";
 import { checkRateLimit, rateLimitMessage } from "@/lib/rate-limit";
 import {
+  createWorkspaceNotifications,
+  emailWorkspaceNotification,
+  type NotificationRecipient,
+} from "@/lib/notification-delivery";
+import {
   deletePrivateDocument,
   uploadPrivateDocument,
   validateDocumentFile,
@@ -181,7 +186,7 @@ export async function createAssignment(
       );
     }
 
-    await prisma.$transaction(async (transaction) => {
+    const notificationRecipients = await prisma.$transaction(async (transaction) => {
       const offering = await transaction.courseOffering.findFirst({
         where: {
           id: assignmentData.courseOfferingId,
@@ -191,7 +196,12 @@ export async function createAssignment(
             ? {}
             : { staff: { some: { userId: actor.id } } }),
         },
-        select: { id: true, academicYearId: true, classId: true },
+        select: {
+          id: true,
+          academicYearId: true,
+          classId: true,
+          course: { select: { code: true, title: true } },
+        },
       });
 
       if (!offering) {
@@ -207,6 +217,40 @@ export async function createAssignment(
         },
         select: { id: true },
       });
+
+      const recipients = isPublished
+        ? await transaction.classEnrollment.findMany({
+            where: {
+              classId: offering.classId,
+              academicYearId: offering.academicYearId,
+              isActive: true,
+              student: {
+                user: {
+                  status: "ACTIVE",
+                  userRoles: { some: { role: { name: "STUDENT" } } },
+                },
+              },
+            },
+            select: {
+              student: {
+                select: {
+                  user: {
+                    select: { id: true, email: true, firstName: true, lastName: true },
+                  },
+                },
+              },
+            },
+          }).then((enrollments) =>
+            enrollments.map(({ student }) => student.user),
+          )
+        : [];
+      if (isPublished) {
+        await createWorkspaceNotifications(transaction, recipients, {
+          type: "ASSIGNMENT",
+          title: `New assignment: ${assignmentData.title}`,
+          message: `A new assignment was published for ${offering.course.code} ${offering.course.title}.`,
+        });
+      }
 
       await transaction.auditLog.create({
         data: {
@@ -224,7 +268,20 @@ export async function createAssignment(
           },
         },
       });
+      return recipients;
     });
+
+    if (isPublished) {
+      await emailWorkspaceNotification(
+        notificationRecipients,
+        {
+          type: "ASSIGNMENT",
+          title: `New assignment: ${assignmentData.title}`,
+          message: `A new assignment was published for your course.`,
+        },
+        "/assignments",
+      );
+    }
 
     revalidatePath("/assignments");
     revalidatePath("/");
@@ -270,7 +327,18 @@ export async function publishAssignment(
           ...(canManageAll ? {} : { staff: { some: { userId: user.id } } }),
         },
       },
-      select: { id: true, dueAt: true },
+      select: {
+        id: true,
+        title: true,
+        dueAt: true,
+        courseOffering: {
+          select: {
+            classId: true,
+            academicYearId: true,
+            course: { select: { code: true, title: true } },
+          },
+        },
+      },
     });
 
     if (!assignment) {
@@ -284,7 +352,7 @@ export async function publishAssignment(
       );
     }
 
-    await prisma.$transaction(async (transaction) => {
+    const notificationRecipients = await prisma.$transaction(async (transaction) => {
       const published = await transaction.assignment.updateMany({
         where: {
           id: assignment.id,
@@ -300,6 +368,34 @@ export async function publishAssignment(
         );
       }
 
+      const recipients = await transaction.classEnrollment.findMany({
+        where: {
+          classId: assignment.courseOffering.classId,
+          academicYearId: assignment.courseOffering.academicYearId,
+          isActive: true,
+          student: {
+            user: {
+              status: "ACTIVE",
+              userRoles: { some: { role: { name: "STUDENT" } } },
+            },
+          },
+        },
+        select: {
+          student: {
+            select: {
+              user: {
+                select: { id: true, email: true, firstName: true, lastName: true },
+              },
+            },
+          },
+        },
+      }).then((enrollments) => enrollments.map(({ student }) => student.user));
+      await createWorkspaceNotifications(transaction, recipients, {
+        type: "ASSIGNMENT",
+        title: `New assignment: ${assignment.title}`,
+        message: `A new assignment was published for ${assignment.courseOffering.course.code} ${assignment.courseOffering.course.title}.`,
+      });
+
       await transaction.auditLog.create({
         data: {
           actorId: user.id,
@@ -308,9 +404,21 @@ export async function publishAssignment(
           entityId: assignment.id,
         },
       });
+      return recipients;
     });
 
+    await emailWorkspaceNotification(
+      notificationRecipients,
+      {
+        type: "ASSIGNMENT",
+        title: `New assignment: ${assignment.title}`,
+        message: `A new assignment was published for your course.`,
+      },
+      "/assignments",
+    );
+
     revalidatePath("/assignments");
+    revalidatePath("/");
     return { success: "Assignment published for enrolled students." };
   } catch (error) {
     return actionError(error);
@@ -387,9 +495,15 @@ export async function saveAssignmentSubmission(
       },
       select: {
         id: true,
+        title: true,
         dueAt: true,
         courseOffering: {
-          select: { classId: true, academicYearId: true },
+          select: {
+            id: true,
+            classId: true,
+            academicYearId: true,
+            course: { select: { code: true, title: true } },
+          },
         },
       },
     });
@@ -437,6 +551,7 @@ export async function saveAssignmentSubmission(
     }
 
     let previousFileKey: string | null = null;
+    let notificationRecipients: NotificationRecipient[] = [];
     await prisma.$transaction(async (transaction) => {
       const existing = await transaction.assignmentSubmission.findUnique({
         where: {
@@ -532,6 +647,24 @@ export async function saveAssignmentSubmission(
         },
       });
 
+      if (parsed.data.intent === "submit") {
+        notificationRecipients = await transaction.courseStaff.findMany({
+          where: {
+            courseOfferingId: assignment.courseOffering.id,
+            user: { status: "ACTIVE" },
+          },
+          select: {
+            user: {
+              select: { id: true, email: true, firstName: true, lastName: true },
+            },
+          },
+        }).then((staff) => staff.map(({ user: recipient }) => recipient));
+        await createWorkspaceNotifications(transaction, notificationRecipients, {
+          type: "ASSIGNMENT",
+          title: `Assignment submitted: ${assignment.courseOffering.course.code}`,
+          message: `${user.firstName} ${user.lastName} submitted "${assignment.title}" for ${assignment.courseOffering.course.title}.`,
+        });
+      }
     });
     submissionSaved = true;
 
@@ -546,6 +679,18 @@ export async function saveAssignmentSubmission(
     }
 
     revalidatePath("/assignments");
+    revalidatePath("/");
+    if (parsed.data.intent === "submit") {
+      await emailWorkspaceNotification(
+        notificationRecipients,
+        {
+          type: "ASSIGNMENT",
+          title: `Assignment submitted: ${assignment.courseOffering.course.code}`,
+          message: `${user.firstName} ${user.lastName} submitted work for "${assignment.courseOffering.course.title}".`,
+        },
+        "/assignments",
+      );
+    }
     return {
       success:
         oldFileCleanupFailed

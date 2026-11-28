@@ -1,5 +1,4 @@
 import {
-  ArrowLeft,
   CalendarDays,
   ClipboardList,
   ExternalLink,
@@ -12,6 +11,7 @@ import { notFound, redirect } from "next/navigation";
 import { Suspense, type ReactNode } from "react";
 import { getCurrentUser } from "@/lib/current-user";
 import { prisma } from "@/lib/prisma";
+import { WorkspaceHeader } from "@/app/workspace-header";
 
 type CourseDetailsProps = {
   params: Promise<{ offeringId: string }>;
@@ -241,16 +241,10 @@ async function CourseDetailsContent({ params }: CourseDetailsProps) {
   );
 
   return (
-    <main className="mx-auto min-h-screen max-w-6xl px-5 py-8 text-slate-900 sm:px-8 sm:py-10">
-      <Link
-        href="/courses"
-        className="inline-flex items-center gap-2 text-sm font-medium text-slate-600 hover:text-slate-900"
-      >
-        <ArrowLeft size={16} aria-hidden="true" />
-        Courses
-      </Link>
+    <main className="workspace-page mx-auto min-h-screen max-w-6xl px-5 py-8 text-slate-900 sm:px-8 sm:py-10">
+      <WorkspaceHeader subtitle="Course details" />
 
-      <header className="mt-5 rounded-2xl bg-[#102a43] p-6 text-white sm:p-8">
+      <header className="mt-5 rounded-2xl bg-[#102a43] p-6 text-white shadow-[0_24px_70px_-34px_rgba(16,42,67,0.72)] ring-1 ring-white/10 sm:p-8">
         <p className="text-xs font-semibold tracking-wide text-blue-200">
           {offering.course.code}
         </p>

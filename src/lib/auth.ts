@@ -1,6 +1,7 @@
 import { prismaAdapter } from "@better-auth/prisma-adapter";
 import { betterAuth } from "better-auth";
 import { prisma } from "@/lib/prisma";
+import { sendTransactionalAuthEmail } from "@/lib/transactional-email";
 import { z } from "zod";
 
 const secret = process.env.BETTER_AUTH_SECRET;
@@ -55,13 +56,29 @@ export const auth = betterAuth({
     minPasswordLength: 12,
     maxPasswordLength: 128,
     revokeSessionsOnPasswordReset: true,
-    sendResetPassword: async () => {
-      throw new Error("Password reset email delivery is not configured.");
+    resetPasswordTokenExpiresIn: 60 * 60,
+    sendResetPassword: async ({ user, url }) => {
+      await sendTransactionalAuthEmail({
+        to: user.email,
+        recipientName: user.name,
+        subject: "Reset your EIST CLASSROOM password",
+        actionLabel: "Reset your password",
+        actionUrl: url,
+        expiryNote: "This password-reset link expires after one hour.",
+      });
     },
   },
   emailVerification: {
-    sendVerificationEmail: async () => {
-      throw new Error("Email verification delivery is not configured.");
+    expiresIn: 60 * 60,
+    sendVerificationEmail: async ({ user, url }) => {
+      await sendTransactionalAuthEmail({
+        to: user.email,
+        recipientName: user.name,
+        subject: "Verify your EIST CLASSROOM email",
+        actionLabel: "Verify your email address",
+        actionUrl: url,
+        expiryNote: "This verification link expires after one hour.",
+      });
     },
   },
   session: {

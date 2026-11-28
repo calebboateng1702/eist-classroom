@@ -1,8 +1,8 @@
-import Link from "next/link";
 import { redirect } from "next/navigation";
 import { Suspense } from "react";
 import { ProfileForm, PasswordSettingsForm } from "@/app/settings/forms";
 import { getCurrentUser } from "@/lib/current-user";
+import { WorkspaceHeader } from "@/app/workspace-header";
 
 export default function SettingsPage() {
   return (
@@ -18,21 +18,8 @@ async function SettingsContent() {
     redirect("/login");
   }
   return (
-    <main className="mx-auto min-h-screen max-w-3xl px-5 py-8 text-slate-900 sm:px-8 sm:py-10">
-      <header className="flex items-center justify-between">
-        <div>
-          <Link href="/" className="text-xs font-semibold tracking-wide text-[#174a7e]">
-            EIST CLASSROOM
-          </Link>
-          <p className="mt-1 text-sm text-slate-600">Account settings</p>
-        </div>
-        <Link
-          href="/"
-          className="rounded-lg border border-slate-300 px-3 py-2 text-sm font-medium text-slate-700 hover:bg-white"
-        >
-          Overview
-        </Link>
-      </header>
+    <main className="workspace-page mx-auto min-h-screen max-w-3xl px-5 py-8 text-slate-900 sm:px-8 sm:py-10">
+      <WorkspaceHeader subtitle="Account settings" />
       <section className="mt-7">
         <h1 className="text-xl font-semibold">Your account</h1>
         <p className="mt-1 text-sm text-slate-500">

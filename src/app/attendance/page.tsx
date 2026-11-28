@@ -10,6 +10,7 @@ import {
 import { QrCheckIn } from "@/app/attendance/qr-check-in";
 import { getCurrentUser } from "@/lib/current-user";
 import { prisma } from "@/lib/prisma";
+import { WorkspaceHeader as WorkspaceNavigationHeader } from "@/app/workspace-header";
 
 type Offering = {
   id: string;
@@ -235,7 +236,7 @@ async function StaffAttendance({
   );
 
   return (
-    <main className="mx-auto min-h-screen max-w-6xl px-5 py-8 text-slate-900 sm:px-8 sm:py-10">
+    <main className="workspace-page mx-auto min-h-screen max-w-6xl px-5 py-8 text-slate-900 sm:px-8 sm:py-10">
       <WorkspaceHeader subtitle="Attendance management" />
       <div className="mt-7 grid gap-6">
         <CreateAttendanceForm offerings={offerings} />
@@ -420,7 +421,7 @@ async function StudentAttendance({ userId }: { userId: string }) {
 
   if (!student) {
     return (
-      <main className="mx-auto min-h-screen max-w-4xl px-5 py-8 sm:px-8 sm:py-10">
+      <main className="workspace-page mx-auto min-h-screen max-w-4xl px-5 py-8 sm:px-8 sm:py-10">
         <WorkspaceHeader subtitle="Student attendance" />
         <EmptyState>
           Your account does not have an active student profile. Contact your
@@ -475,7 +476,7 @@ async function StudentAttendance({ userId }: { userId: string }) {
     : [];
 
   return (
-    <main className="mx-auto min-h-screen max-w-4xl px-5 py-8 text-slate-900 sm:px-8 sm:py-10">
+    <main className="workspace-page mx-auto min-h-screen max-w-4xl px-5 py-8 text-slate-900 sm:px-8 sm:py-10">
       <WorkspaceHeader subtitle={`Attendance · ${student.studentNumber}`} />
       <section className="mt-7 rounded-xl border border-slate-200 bg-white p-5 sm:p-6">
         <h1 className="text-lg font-semibold">Check in to class</h1>
@@ -552,22 +553,7 @@ async function StudentAttendance({ userId }: { userId: string }) {
 }
 
 function WorkspaceHeader({ subtitle }: { subtitle: string }) {
-  return (
-    <header className="flex items-center justify-between">
-      <div>
-        <Link href="/" className="text-xs font-semibold tracking-wide text-[#174a7e]">
-          EIST CLASSROOM
-        </Link>
-        <p className="mt-1 text-sm text-slate-600">{subtitle}</p>
-      </div>
-      <Link
-        href="/"
-        className="rounded-lg border border-slate-300 px-3 py-2 text-sm font-medium text-slate-700 hover:bg-white"
-      >
-        Overview
-      </Link>
-    </header>
-  );
+  return <WorkspaceNavigationHeader subtitle={subtitle} />;
 }
 
 function AccessUnavailable() {

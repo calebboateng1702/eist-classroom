@@ -4,6 +4,7 @@ import { redirect } from "next/navigation";
 import { Suspense, type ReactNode } from "react";
 import { getCurrentUser } from "@/lib/current-user";
 import { prisma } from "@/lib/prisma";
+import { WorkspaceHeader as WorkspaceNavigationHeader } from "@/app/workspace-header";
 
 export default function ReportsPage() {
   return (
@@ -147,7 +148,7 @@ async function StaffReports({
   );
 
   return (
-    <main className="mx-auto min-h-screen max-w-6xl px-5 py-8 text-slate-900 sm:px-8 sm:py-10">
+    <main className="workspace-page mx-auto min-h-screen max-w-6xl px-5 py-8 text-slate-900 sm:px-8 sm:py-10">
       <WorkspaceHeader subtitle={viewAll ? "Institution reports" : "Teaching reports"} />
       <section className="mt-7">
         <div className="flex flex-col justify-between gap-3 sm:flex-row sm:items-start">
@@ -251,7 +252,7 @@ async function StudentReports({ userId }: { userId: string }) {
   });
   if (!student) {
     return (
-      <main className="mx-auto min-h-screen max-w-4xl px-5 py-8 sm:px-8 sm:py-10">
+      <main className="workspace-page mx-auto min-h-screen max-w-4xl px-5 py-8 sm:px-8 sm:py-10">
         <WorkspaceHeader subtitle="My progress" />
         <EmptyState>
           Your account does not have an active student profile. Contact your
@@ -404,7 +405,7 @@ async function StudentReports({ userId }: { userId: string }) {
   );
 
   return (
-    <main className="mx-auto min-h-screen max-w-6xl px-5 py-8 text-slate-900 sm:px-8 sm:py-10">
+    <main className="workspace-page mx-auto min-h-screen max-w-6xl px-5 py-8 text-slate-900 sm:px-8 sm:py-10">
       <WorkspaceHeader subtitle={`My progress · ${student.studentNumber}`} />
       <section className="mt-7">
         <div className="flex flex-col justify-between gap-3 sm:flex-row sm:items-start">
@@ -520,17 +521,7 @@ async function StudentReports({ userId }: { userId: string }) {
 }
 
 function WorkspaceHeader({ subtitle }: { subtitle: string }) {
-  return (
-    <header className="flex items-center justify-between">
-      <div>
-        <Link href="/" className="text-xs font-semibold tracking-wide text-[#174a7e]">
-          EIST CLASSROOM
-        </Link>
-        <p className="mt-1 text-sm text-slate-600">{subtitle}</p>
-      </div>
-      <BackLink />
-    </header>
-  );
+  return <WorkspaceNavigationHeader subtitle={subtitle} />;
 }
 
 function ExportLink() {

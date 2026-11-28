@@ -14,6 +14,8 @@ product specification.
    To test document uploads, create a private Supabase Storage bucket and set
    `SUPABASE_URL`, `SUPABASE_SECRET_KEY`, and `SUPABASE_STORAGE_BUCKET`
    in `.env`; uploads stay unavailable until these values are configured.
+   For email delivery, add `RESEND_API_KEY` and `EMAIL_FROM` from a verified
+   sender domain in Resend.
 5. Apply migrations with `npx prisma migrate dev`.
 6. Generate the Prisma client with `npx prisma generate`.
 7. Seed roles and permissions with `npm run db:seed`.
@@ -32,13 +34,13 @@ records an audit event, and never prints the supplied password. Use a secure
 shell and clear the environment variables when finished.
 After signing in, administrators can provision student, lecturer, and teaching
 assistant accounts at `/admin/users`. Verify the person's identity and email
-address out of band first: provisioning marks the account email as verified
-because email delivery is not configured. A cryptographically random temporary
-password is displayed once, must be delivered securely out of band, and is
-required to be changed at first sign-in. Never store or send it over an
-unapproved channel. Administrators can suspend or reactivate non-administrator
-accounts from the same page; suspending revokes active sessions. Administrator
-accounts and the signed-in operator are protected from status changes there.
+address out of band before provisioning; provisioned accounts are marked as
+email-verified. A cryptographically random temporary password is displayed
+once, must be delivered securely out of band, and is required to be changed at
+first sign-in. Never store or send it over an unapproved channel.
+Administrators can suspend or reactivate non-administrator accounts from the
+same page; suspending revokes active sessions. Administrator accounts and the
+signed-in operator are protected from status changes there.
 
 ## Production setup
 
@@ -51,8 +53,12 @@ accounts and the signed-in operator are protected from status changes there.
   verify the identity and email address of users created in account
   provisioning before issuing credentials.
 - Configure and verify institutional email delivery before enabling password
-  resets or account verification; those requests currently fail explicitly
-  rather than reporting false success.
+  resets or account verification. EIST CLASSROOM sends password-reset and
+  verification emails using Resend; configure `RESEND_API_KEY` and a verified
+  `EMAIL_FROM` sender in the hosting provider's secret manager. The sender
+  domain must have Resend's required DNS records, and `BETTER_AUTH_URL` must
+  point to the public HTTPS app origin so links route back to the application.
+  Password reset links expire after one hour and revoke existing sessions.
 - Configure trusted proxy/IP headers for the selected hosting provider and
   review rate limits, database access, backups, retention, and incident response
   before launch.
@@ -74,6 +80,42 @@ accounts and the signed-in operator are protected from status changes there.
   dependencies aligned with the asset route when upgrading them.
 - Do not enable facial recognition without the institutional approvals and
   privacy safeguards required by the product specification.
+
+## Vercel staging and release checks
+
+Before the first public release:
+
+1. Create a separate staging database and a separate Vercel Preview/staging
+   deployment. Supabase is a practical database choice for this app because it
+   already uses Supabase Storage; create a separate Supabase project for
+   staging rather than sharing a production database. Choose the database and
+   Vercel regions only after EIST approves where student data may be stored.
+2. Give staging a stable HTTPS URL and set its `BETTER_AUTH_URL` to that exact
+   origin in Vercel's Preview environment. Set `BETTER_AUTH_SECRET`,
+   `DATABASE_URL`, `RESEND_API_KEY`, `EMAIL_FROM`, `SUPABASE_URL`, and
+   `SUPABASE_SECRET_KEY` in the appropriate Vercel environment scopes. Use a
+   separate private storage bucket for staging. Never reuse staging secrets in
+   Production or commit them.
+3. Verify the sender domain and `EMAIL_FROM` in Resend, then test password
+   reset and verification delivery on staging using staff-controlled test
+   accounts. Do not send test messages to students.
+4. With the staging database selected as `DATABASE_URL`, review
+   `npx prisma migrate status`, apply committed migrations with
+   `npx prisma migrate deploy`, and verify the status again. Do not run
+   `migrate dev` against hosted databases.
+5. On staging, verify account and role boundaries, student and lecturer
+   workflows, private document upload/download access, QR/manual attendance,
+   quiz completion, and email links. Use synthetic test data. CI runs unit
+   tests, lint, type-check, and a production build; it does not replace these
+   staging checks.
+6. Before production migration, take a database backup and confirm a restore
+   into a separate database. Check the provider's backup retention and recovery
+   point against EIST's requirements; do not treat an untested backup as
+   verified.
+7. Enable and test production error monitoring/alerts and review deployment
+   logs. Confirm the selected hosting and data regions, privacy approvals,
+   retention, incident response, and an identified owner for monitoring and
+   restores before importing real student data.
 
 The current release slice provides login, sign-out, database-backed sessions
 and rate limits, active-account checks, permission lookup/guards, the
@@ -123,9 +165,11 @@ Uploads require the Supabase private-bucket configuration above.
 The quiz workflow supports staff-authored sequential multiple-choice,
 multiple-select, and true/false questions; timed student attempts; server-side
 scoring; optional question randomisation; and role-scoped attempt results.
-Question answer keys are stored in server-side attempt snapshots and are not
-sent to students during an attempt. Quiz attempts can be resumed and are
-restricted to active class/year enrolments. Staff can import up to 30 quiz
+Question answer keys and per-question correctness/score feedback are not sent
+to students during an attempt. Students receive only neutral answer-submitted
+or timeout feedback; final scores are shown after completion only when the
+quiz setting allows them. Quiz attempts can be resumed and are restricted to
+active class/year enrolments. Staff can import up to 30 quiz
 questions from selectable-text or scanned PDFs using browser-side text
 extraction and English OCR. Import expects numbered questions, A–H options,
 and inline answer markers; staff must review and verify extracted content
@@ -144,8 +188,13 @@ can be drafted
 by authorized staff, published to an assigned course offering or (for global
 managers) all active students, and surfaced in the in-app feed with database
 notifications. Users can review their own notification inbox, view an unread
-count, and mark individual or all notifications as read. Email and push
-delivery are not configured.
+count, and mark individual or all notifications as read. Publishing an
+assignment, learning material, or quiz creates in-app notifications and sends
+email to active enrolled students. Assignment submissions and newly started
+quiz attempts notify the assigned course staff in-app and by email.
+Notification email uses the configured Resend sender (`RESEND_API_KEY`,
+`EMAIL_FROM`) and canonical `BETTER_AUTH_URL`; delivery failures are logged
+without losing the in-app notification. Push delivery is not implemented.
 Users can update their own name and optional phone number at `/settings`, and
 change their password after verifying the current password; password changes
 revoke other sessions and are limited to five attempts per 15 minutes.

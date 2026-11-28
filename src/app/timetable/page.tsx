@@ -160,7 +160,7 @@ async function TimetableContent() {
   );
 
   return (
-    <main className="mx-auto min-h-screen max-w-5xl px-5 py-8 text-slate-900 sm:px-8 sm:py-10">
+    <main className="workspace-page mx-auto min-h-screen max-w-5xl px-5 py-8 text-slate-900 sm:px-8 sm:py-10">
       <Link
         href="/"
         className="inline-flex items-center gap-2 text-sm font-medium text-slate-600 hover:text-slate-900"

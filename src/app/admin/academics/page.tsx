@@ -1,5 +1,4 @@
 import {
-  ArrowLeft,
   BookOpen,
   CalendarDays,
   GraduationCap,
@@ -29,6 +28,7 @@ import {
 } from "@/app/admin/academics/forms";
 import { getCurrentUser } from "@/lib/current-user";
 import { prisma } from "@/lib/prisma";
+import { WorkspaceHeader } from "@/app/workspace-header";
 
 export default function AcademicManagementPage() {
   return (
@@ -199,15 +199,9 @@ async function AcademicManagementContent() {
     ]);
 
   return (
-    <main className="min-h-screen bg-[#f5f7fa] px-5 py-8 text-slate-900 sm:px-8">
+    <main className="workspace-page min-h-screen bg-[#f5f7fa] px-5 py-8 text-slate-900 sm:px-8">
       <div className="mx-auto max-w-6xl">
-        <Link
-          href="/"
-          className="inline-flex items-center gap-2 text-sm font-medium text-slate-600 hover:text-slate-900"
-        >
-          <ArrowLeft size={16} aria-hidden="true" />
-          Overview
-        </Link>
+        <WorkspaceHeader subtitle="Administrator workspace" />
         <div className="mt-6 flex items-start gap-4">
           <span className="flex size-12 shrink-0 items-center justify-center rounded-xl bg-[#102a43] text-white">
             <GraduationCap size={24} aria-hidden="true" />

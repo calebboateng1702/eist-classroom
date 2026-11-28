@@ -2,6 +2,7 @@ import { Bell, Megaphone } from "lucide-react";
 import Link from "next/link";
 import { redirect } from "next/navigation";
 import { Suspense, type ReactNode } from "react";
+import { WorkspaceHeader } from "@/app/workspace-header";
 import {
   MarkAllNotificationsReadForm,
   MarkNotificationReadForm,
@@ -44,21 +45,8 @@ async function NotificationsContent() {
   ]);
 
   return (
-    <main className="mx-auto min-h-screen max-w-4xl px-5 py-8 text-slate-900 sm:px-8 sm:py-10">
-      <header className="flex items-center justify-between gap-4">
-        <div>
-          <Link href="/" className="text-xs font-semibold tracking-wide text-[#174a7e]">
-            EIST CLASSROOM
-          </Link>
-          <p className="mt-1 text-sm text-slate-600">Your notifications</p>
-        </div>
-        <Link
-          href="/"
-          className="rounded-lg border border-slate-300 px-3 py-2 text-sm font-medium text-slate-700 hover:bg-white"
-        >
-          Overview
-        </Link>
-      </header>
+    <main className="workspace-page mx-auto min-h-screen max-w-4xl px-5 py-8 text-slate-900 sm:px-8 sm:py-10">
+      <WorkspaceHeader subtitle="Your notifications" />
 
       <section className="mt-7">
         <div className="flex flex-col justify-between gap-4 sm:flex-row sm:items-end">
@@ -108,7 +96,14 @@ async function NotificationsContent() {
                         >
                           View announcement
                         </Link>
-                      ) : null}
+                      ) : (
+                        <Link
+                          href={notificationDestination(notification.type)}
+                          className="mt-2 inline-block text-xs font-semibold text-blue-800 underline-offset-2 hover:underline"
+                        >
+                          View related activity
+                        </Link>
+                      )}
                     </div>
                   </div>
                   {!notification.readAt ? (
@@ -153,4 +148,19 @@ function formatDate(value: Date) {
     timeStyle: "short",
     timeZone: "Africa/Accra",
   }).format(value);
+}
+
+function notificationDestination(type: string) {
+  switch (type) {
+    case "ASSIGNMENT":
+      return "/assignments";
+    case "QUIZ":
+      return "/quizzes";
+    case "GENERAL":
+      return "/materials";
+    case "ATTENDANCE":
+      return "/attendance";
+    default:
+      return "/notifications";
+  }
 }

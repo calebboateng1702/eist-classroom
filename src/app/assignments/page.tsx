@@ -9,6 +9,7 @@ import {
 } from "@/app/assignments/forms";
 import { getCurrentUser } from "@/lib/current-user";
 import { prisma } from "@/lib/prisma";
+import { WorkspaceHeader as WorkspaceNavigationHeader } from "@/app/workspace-header";
 
 export default function AssignmentsPage() {
   return (
@@ -138,7 +139,7 @@ async function StaffAssignments({
     : [];
 
   return (
-    <main className="mx-auto min-h-screen max-w-6xl px-5 py-8 text-slate-900 sm:px-8 sm:py-10">
+    <main className="workspace-page mx-auto min-h-screen max-w-6xl px-5 py-8 text-slate-900 sm:px-8 sm:py-10">
       <WorkspaceHeader subtitle="Assignment management" />
       <div className="mt-7 grid gap-6">
         <CreateAssignmentForm offerings={offerings} />
@@ -284,7 +285,7 @@ async function StudentAssignments({ userId }: { userId: string }) {
 
   if (!student) {
     return (
-      <main className="mx-auto min-h-screen max-w-4xl px-5 py-8 sm:px-8 sm:py-10">
+      <main className="workspace-page mx-auto min-h-screen max-w-4xl px-5 py-8 sm:px-8 sm:py-10">
         <WorkspaceHeader subtitle="Student assignments" />
         <EmptyState>
           Your account does not have an active student profile. Contact your
@@ -353,7 +354,7 @@ async function StudentAssignments({ userId }: { userId: string }) {
     : [];
 
   return (
-    <main className="mx-auto min-h-screen max-w-4xl px-5 py-8 text-slate-900 sm:px-8 sm:py-10">
+    <main className="workspace-page mx-auto min-h-screen max-w-4xl px-5 py-8 text-slate-900 sm:px-8 sm:py-10">
       <WorkspaceHeader subtitle={`Assignments · ${student.studentNumber}`} />
       <section className="mt-7">
         <div className="mb-4">
@@ -442,22 +443,7 @@ async function StudentAssignments({ userId }: { userId: string }) {
 }
 
 function WorkspaceHeader({ subtitle }: { subtitle: string }) {
-  return (
-    <header className="flex items-center justify-between">
-      <div>
-        <Link href="/" className="text-xs font-semibold tracking-wide text-[#174a7e]">
-          EIST CLASSROOM
-        </Link>
-        <p className="mt-1 text-sm text-slate-600">{subtitle}</p>
-      </div>
-      <Link
-        href="/"
-        className="rounded-lg border border-slate-300 px-3 py-2 text-sm font-medium text-slate-700 hover:bg-white"
-      >
-        Overview
-      </Link>
-    </header>
-  );
+  return <WorkspaceNavigationHeader subtitle={subtitle} />;
 }
 
 function StatusBadge({ status }: { status: string }) {

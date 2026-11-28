@@ -7,6 +7,10 @@ import { getCurrentUser } from "@/lib/current-user";
 import { prisma } from "@/lib/prisma";
 import { checkRateLimit, rateLimitMessage } from "@/lib/rate-limit";
 import {
+  createWorkspaceNotifications,
+  emailWorkspaceNotification,
+} from "@/lib/notification-delivery";
+import {
   deletePrivateDocument,
   uploadPrivateDocument,
   validateDocumentFile,
@@ -161,7 +165,7 @@ export async function publishLearningMaterial(
     const url = parsed.data.externalUrl
       ? new URL(parsed.data.externalUrl)
       : null;
-    await prisma.$transaction(async (transaction) => {
+    const notificationRecipients = await prisma.$transaction(async (transaction) => {
       const offering = await transaction.courseOffering.findFirst({
         where: {
           id: parsed.data.courseOfferingId,
@@ -171,7 +175,12 @@ export async function publishLearningMaterial(
             ? {}
             : { staff: { some: { userId: actor.id } } }),
         },
-        select: { id: true, classId: true, academicYearId: true },
+        select: {
+          id: true,
+          classId: true,
+          academicYearId: true,
+          course: { select: { code: true, title: true } },
+        },
       });
       if (!offering) {
         throw new MaterialActionError(
@@ -198,6 +207,34 @@ export async function publishLearningMaterial(
         select: { id: true },
       });
 
+      const recipients = await transaction.classEnrollment.findMany({
+        where: {
+          classId: offering.classId,
+          academicYearId: offering.academicYearId,
+          isActive: true,
+          student: {
+            user: {
+              status: "ACTIVE",
+              userRoles: { some: { role: { name: "STUDENT" } } },
+            },
+          },
+        },
+        select: {
+          student: {
+            select: {
+              user: {
+                select: { id: true, email: true, firstName: true, lastName: true },
+              },
+            },
+          },
+        },
+      }).then((enrollments) => enrollments.map(({ student }) => student.user));
+      await createWorkspaceNotifications(transaction, recipients, {
+        type: "GENERAL",
+        title: `New course material: ${parsed.data.title}`,
+        message: `New learning material was published for ${offering.course.code} ${offering.course.title}.`,
+      });
+
       await transaction.auditLog.create({
         data: {
           actorId: actor.id,
@@ -216,8 +253,19 @@ export async function publishLearningMaterial(
         },
       });
 
+      return recipients;
     });
     materialPublished = true;
+
+    await emailWorkspaceNotification(
+      notificationRecipients,
+      {
+        type: "GENERAL",
+        title: `New course material: ${parsed.data.title}`,
+        message: "New learning material has been published for your course.",
+      },
+      "/materials",
+    );
 
     revalidatePath("/materials");
     revalidatePath("/");

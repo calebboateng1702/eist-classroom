@@ -44,8 +44,8 @@ export function CreateAssignmentForm({
       <div className="mb-5">
         <h2 className="font-semibold">Create assignment</h2>
         <p className="mt-1 text-sm leading-5 text-slate-500">
-          Assignments use Ghana local time (GMT). File uploads are not enabled
-          until secure file storage is configured.
+          Assignment due dates use Ghana time (GMT). Students can submit a
+          written response, a document, or both.
         </p>
       </div>
       <form action={formAction} className="space-y-4">

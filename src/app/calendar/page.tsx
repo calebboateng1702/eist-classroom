@@ -10,6 +10,7 @@ import type { LucideIcon } from "lucide-react";
 import Link from "next/link";
 import { redirect } from "next/navigation";
 import { Suspense, type ReactNode } from "react";
+import { WorkspaceHeader } from "@/app/workspace-header";
 import {
   canAccessCalendar,
   calendarRanges,
@@ -101,21 +102,8 @@ async function CalendarContent({
   }
 
   return (
-    <main className="mx-auto min-h-screen max-w-5xl px-5 py-8 text-slate-900 sm:px-8 sm:py-10">
-      <header className="flex items-center justify-between">
-        <div>
-          <Link href="/" className="text-xs font-semibold tracking-wide text-[#174a7e]">
-            EIST CLASSROOM
-          </Link>
-          <p className="mt-1 text-sm text-slate-600">Academic calendar</p>
-        </div>
-        <Link
-          href="/"
-          className="rounded-lg border border-slate-300 px-3 py-2 text-sm font-medium text-slate-700 hover:bg-white"
-        >
-          Overview
-        </Link>
-      </header>
+    <main className="workspace-page mx-auto min-h-screen max-w-5xl px-5 py-8 text-slate-900 sm:px-8 sm:py-10">
+      <WorkspaceHeader subtitle="Academic calendar" />
       <section className="mt-7">
         <div className="flex flex-col justify-between gap-4 sm:flex-row sm:items-end">
           <div>

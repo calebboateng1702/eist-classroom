@@ -2,6 +2,7 @@
 
 import { FormEvent, useState } from "react";
 import { useRouter } from "next/navigation";
+import Link from "next/link";
 import { authClient } from "@/lib/auth-client";
 
 export function LoginForm() {
@@ -76,6 +77,14 @@ export function LoginForm() {
           maxLength={128}
           className="w-full rounded-lg border border-slate-300 px-3.5 py-3 text-sm text-slate-900 outline-none transition focus:border-blue-700 focus:ring-2 focus:ring-blue-100"
         />
+      </div>
+      <div className="-mt-2 text-right">
+        <Link
+          href="/login/forgot-password"
+          className="text-sm font-medium text-blue-800 underline"
+        >
+          Forgot password?
+        </Link>
       </div>
       {error ? (
         <p role="alert" className="rounded-lg bg-red-50 px-3.5 py-3 text-sm text-red-700">

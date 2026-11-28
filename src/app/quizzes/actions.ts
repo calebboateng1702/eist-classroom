@@ -7,14 +7,17 @@ import { z } from "zod";
 import { getCurrentUser } from "@/lib/current-user";
 import { prisma } from "@/lib/prisma";
 import { checkRateLimit, rateLimitMessage } from "@/lib/rate-limit";
+import {
+  createWorkspaceNotifications,
+  emailWorkspaceNotification,
+  type NotificationRecipient,
+} from "@/lib/notification-delivery";
 
 export type QuizActionState = {
   error?: string;
   success?: string;
   sessionId?: string;
   quizId?: string;
-  isCorrect?: boolean;
-  pointsAwarded?: number;
   timedOut?: boolean;
   isComplete?: boolean;
 };
@@ -209,7 +212,7 @@ export async function createQuiz(
       throw new QuizActionError("A published quiz must close in the future.");
     }
 
-    const quiz = await prisma.$transaction(async (transaction) => {
+    const { quiz, notificationRecipients } = await prisma.$transaction(async (transaction) => {
       const offering = await transaction.courseOffering.findFirst({
         where: {
           id: parsed.data.courseOfferingId,
@@ -219,7 +222,12 @@ export async function createQuiz(
             ? {}
             : { staff: { some: { userId: actor.id } } }),
         },
-        select: { id: true, classId: true, academicYearId: true },
+        select: {
+          id: true,
+          classId: true,
+          academicYearId: true,
+          course: { select: { code: true, title: true } },
+        },
       });
       if (!offering) {
         throw new QuizActionError("Choose an active course offering assigned to you.");
@@ -256,6 +264,38 @@ export async function createQuiz(
         select: { id: true },
       });
 
+      const recipients = isPublished
+        ? await transaction.classEnrollment.findMany({
+            where: {
+              classId: offering.classId,
+              academicYearId: offering.academicYearId,
+              isActive: true,
+              student: {
+                user: {
+                  status: "ACTIVE",
+                  userRoles: { some: { role: { name: "STUDENT" } } },
+                },
+              },
+            },
+            select: {
+              student: {
+                select: {
+                  user: {
+                    select: { id: true, email: true, firstName: true, lastName: true },
+                  },
+                },
+              },
+            },
+          }).then((enrollments) => enrollments.map(({ student }) => student.user))
+        : [];
+      if (isPublished) {
+        await createWorkspaceNotifications(transaction, recipients, {
+          type: "QUIZ",
+          title: `New quiz: ${parsed.data.title}`,
+          message: `A new quiz was published for ${offering.course.code} ${offering.course.title}.`,
+        });
+      }
+
       await transaction.auditLog.create({
         data: {
           actorId: actor.id,
@@ -270,8 +310,20 @@ export async function createQuiz(
           },
         },
       });
-      return created;
+      return { quiz: created, notificationRecipients: recipients };
     });
+
+    if (isPublished) {
+      await emailWorkspaceNotification(
+        notificationRecipients,
+        {
+          type: "QUIZ",
+          title: `New quiz: ${parsed.data.title}`,
+          message: "A new quiz has been published for your course.",
+        },
+        "/quizzes",
+      );
+    }
 
     revalidatePath("/quizzes");
     revalidatePath("/");
@@ -315,8 +367,16 @@ export async function publishQuiz(
       },
       select: {
         id: true,
+        title: true,
         status: true,
         availableUntil: true,
+        courseOffering: {
+          select: {
+            classId: true,
+            academicYearId: true,
+            course: { select: { code: true, title: true } },
+          },
+        },
         _count: { select: { questions: true } },
       },
     });
@@ -331,7 +391,7 @@ export async function publishQuiz(
       throw new QuizActionError("Set the quiz close time in the future before publishing.");
     }
 
-    await prisma.$transaction(async (transaction) => {
+    const notificationRecipients = await prisma.$transaction(async (transaction) => {
       const published = await transaction.quiz.updateMany({
         where: {
           id: quiz.id,
@@ -343,6 +403,33 @@ export async function publishQuiz(
       if (published.count !== 1) {
         throw new QuizActionError("The quiz changed in another request. Refresh and retry.");
       }
+      const recipients = await transaction.classEnrollment.findMany({
+        where: {
+          classId: quiz.courseOffering.classId,
+          academicYearId: quiz.courseOffering.academicYearId,
+          isActive: true,
+          student: {
+            user: {
+              status: "ACTIVE",
+              userRoles: { some: { role: { name: "STUDENT" } } },
+            },
+          },
+        },
+        select: {
+          student: {
+            select: {
+              user: {
+                select: { id: true, email: true, firstName: true, lastName: true },
+              },
+            },
+          },
+        },
+      }).then((enrollments) => enrollments.map(({ student }) => student.user));
+      await createWorkspaceNotifications(transaction, recipients, {
+        type: "QUIZ",
+        title: `New quiz: ${quiz.title}`,
+        message: `A new quiz was published for ${quiz.courseOffering.course.code} ${quiz.courseOffering.course.title}.`,
+      });
       await transaction.auditLog.create({
         data: {
           actorId: user.id,
@@ -351,9 +438,21 @@ export async function publishQuiz(
           entityId: quiz.id,
         },
       });
+      return recipients;
     });
 
+    await emailWorkspaceNotification(
+      notificationRecipients,
+      {
+        type: "QUIZ",
+        title: `New quiz: ${quiz.title}`,
+        message: "A new quiz has been published for your course.",
+      },
+      "/quizzes",
+    );
+
     revalidatePath("/quizzes");
+    revalidatePath("/");
     return { success: "Quiz published." };
   } catch (error) {
     return actionError(error);
@@ -412,7 +511,14 @@ export async function startQuiz(
         randomiseQuestions: true,
         availableFrom: true,
         availableUntil: true,
-        courseOffering: { select: { classId: true, academicYearId: true } },
+        courseOffering: {
+          select: {
+            id: true,
+            classId: true,
+            academicYearId: true,
+            course: { select: { code: true, title: true } },
+          },
+        },
         questions: {
           select: {
             id: true,
@@ -500,6 +606,8 @@ export async function startQuiz(
     }
 
     let created;
+    let notificationRecipients: NotificationRecipient[] = [];
+    let newlyStarted = false;
     try {
       created = await prisma.$transaction(
         async (transaction) => {
@@ -603,6 +711,23 @@ export async function startQuiz(
             metadata: { quizId: quiz.id, questionCount: questions.length },
           },
         });
+        notificationRecipients = await transaction.courseStaff.findMany({
+          where: {
+            courseOfferingId: quiz.courseOffering.id,
+            user: { status: "ACTIVE" },
+          },
+          select: {
+            user: {
+              select: { id: true, email: true, firstName: true, lastName: true },
+            },
+          },
+        }).then((staff) => staff.map(({ user: recipient }) => recipient));
+        await createWorkspaceNotifications(transaction, notificationRecipients, {
+          type: "QUIZ",
+          title: `Quiz attempt started: ${quiz.courseOffering.course.code}`,
+          message: `${user.firstName} ${user.lastName} started "${quiz.title}" for ${quiz.courseOffering.course.title}.`,
+        });
+        newlyStarted = true;
         return session;
         },
         { isolationLevel: Prisma.TransactionIsolationLevel.Serializable },
@@ -631,7 +756,20 @@ export async function startQuiz(
       throw error;
     }
 
+    if (newlyStarted) {
+      await emailWorkspaceNotification(
+        notificationRecipients,
+        {
+          type: "QUIZ",
+          title: `Quiz attempt started: ${quiz.courseOffering.course.code}`,
+          message: `${user.firstName} ${user.lastName} started "${quiz.title}" for ${quiz.courseOffering.course.title}.`,
+        },
+        "/quizzes",
+      );
+    }
+
     revalidatePath("/quizzes");
+    revalidatePath("/");
     return { success: "Quiz started.", sessionId: created.id };
   } catch (error) {
     return actionError(error);
@@ -847,7 +985,7 @@ export async function submitQuizAnswer(
           },
         });
 
-        return { isComplete, timedOut, isCorrect, pointsAwarded };
+        return { isComplete, timedOut };
       },
       { isolationLevel: Prisma.TransactionIsolationLevel.Serializable },
     );
@@ -861,8 +999,6 @@ export async function submitQuizAnswer(
           ? "Time expired for that question. Moving to the next question."
           : "Answer recorded.",
       sessionId: parsed.data.sessionId,
-      isCorrect: outcome.isCorrect,
-      pointsAwarded: outcome.pointsAwarded,
       timedOut: outcome.timedOut,
       isComplete: outcome.isComplete,
     };

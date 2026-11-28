@@ -811,24 +811,18 @@ export function QuizAnswerForm({
           className={`rounded-2xl border px-5 py-4 text-center ${
             state.timedOut
               ? "border-amber-200/30 bg-amber-300/10 text-amber-100"
-              : state.isCorrect
-                ? "border-emerald-200/30 bg-emerald-300/10 text-emerald-100"
-                : "border-rose-200/30 bg-rose-300/10 text-rose-100"
+              : "border-white/15 bg-white/10 text-white"
           }`}
         >
           <p className="text-lg font-extrabold">
             {state.timedOut
-              ? "Time is up!"
-              : state.isCorrect
-                ? "That’s correct!"
-                : "Not quite!"}
+              ? "Time is up."
+              : "Answer locked."}
           </p>
           <p className="mt-1 text-sm">
             {state.isComplete
               ? "Your quiz is complete. Loading your results…"
-              : state.isCorrect
-                ? `+${state.pointsAwarded ?? 0} points · Next question coming up`
-                : "Next question coming up"}
+              : "Moving to the next question…"}
           </p>
         </div>
       ) : (
