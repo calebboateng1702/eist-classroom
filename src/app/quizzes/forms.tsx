@@ -77,7 +77,7 @@ function QuizPdfImport({
       setStatus("Opening PDF…");
       const pdfjs = await import("pdfjs-dist");
       pdfjs.GlobalWorkerOptions.workerSrc =
-        `https://cdn.jsdelivr.net/npm/pdfjs-dist@${pdfjs.version}/build/pdf.worker.min.mjs`;
+        `/ocr-assets/pdfjs/${pdfjs.version}/pdf.worker.min.mjs`;
       const loadingTask = pdfjs.getDocument({
         data: new Uint8Array(await file.arrayBuffer()),
       });
@@ -139,6 +139,10 @@ function QuizPdfImport({
         setStatus(`Preparing OCR for ${scannedPages.length} scanned page(s)…`);
         const { createWorker } = await import("tesseract.js");
         const worker = await createWorker("eng", undefined, {
+          workerPath: "/ocr-assets/tesseract/7.0.0/worker.min.js",
+          langPath: "/ocr-assets/tesseract/1.0.0/4.0.0_best_int",
+          corePath: "/ocr-assets/tesseract/7.0.0/core",
+          gzip: true,
           logger: ({ status: workerStatus, progress }) => {
             const progressText = workerStatus.toLowerCase().includes("recogn")
               ? ` (${Math.round(progress * 100)}%)`

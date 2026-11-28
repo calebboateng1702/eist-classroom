@@ -285,7 +285,11 @@ function MaterialCard({
     uploadedBy: { firstName: string; lastName: string };
   };
 }) {
-  const resourceUrl = material.externalUrl ?? material.fileUrl;
+  const resourceUrl = material.externalUrl
+    ? material.externalUrl
+    : material.fileUrl
+      ? `/api/private-documents/material/${material.id}`
+      : null;
   return (
     <div className="flex flex-col justify-between gap-3 sm:flex-row sm:items-start">
       <div>

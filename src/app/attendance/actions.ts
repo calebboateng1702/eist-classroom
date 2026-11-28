@@ -7,12 +7,14 @@ import { z } from "zod";
 import { getCurrentUser } from "@/lib/current-user";
 import { prisma } from "@/lib/prisma";
 import { checkRateLimit, rateLimitMessage } from "@/lib/rate-limit";
+import { getRequestAuditContext } from "@/lib/request-audit-context";
 
 export type AttendanceActionState = {
   error?: string;
   success?: string;
   qrToken?: string;
   qrExpiresAt?: string;
+  sessionId?: string;
 };
 
 class AttendanceActionError extends Error {
@@ -23,6 +25,7 @@ class AttendanceActionError extends Error {
 }
 
 const uuidSchema = z.string().uuid();
+const QR_TOKEN_TTL_MS = 30_000;
 const titleSchema = z.string().trim().min(2).max(120);
 const tokenSchema = z.string().regex(/^[A-Za-z0-9_-]{40,64}$/);
 const localDateTimeSchema = z
@@ -73,6 +76,10 @@ function makeQrToken() {
 
 function hashToken(token: string) {
   return createHash("sha256").update(token).digest("hex");
+}
+
+function getQrTokenExpiry(now: Date, sessionEndsAt: Date) {
+  return new Date(Math.min(now.getTime() + QR_TOKEN_TTL_MS, sessionEndsAt.getTime()));
 }
 
 async function getStaffActor(courseOfferingId: string) {
@@ -217,7 +224,7 @@ export async function createAttendanceSession(
     const token = makeQrToken();
     const tokenHash = hashToken(token);
 
-    await prisma.$transaction(async (transaction) => {
+    const createdSession = await prisma.$transaction(async (transaction) => {
       const offering = await transaction.courseOffering.findFirst({
         where: {
           id: parsed.data.courseOfferingId,
@@ -247,7 +254,7 @@ export async function createAttendanceSession(
           qrTokens: {
             create: {
               tokenHash,
-              expiresAt: endsAt,
+              expiresAt: getQrTokenExpiry(now, endsAt),
             },
           },
         },
@@ -277,7 +284,8 @@ export async function createAttendanceSession(
     return {
       success: "Attendance session created. Share the QR code with enrolled students.",
       qrToken: token,
-      qrExpiresAt: endsAt.toISOString(),
+      qrExpiresAt: getQrTokenExpiry(now, endsAt).toISOString(),
+      sessionId: createdSession.id,
     };
   } catch (error) {
     return actionError(error);
@@ -409,20 +417,19 @@ export async function recordManualAttendance(
   }
 }
 
-export async function rotateAttendanceQr(
-  _previousState: AttendanceActionState,
-  formData: FormData,
+async function rotateAttendanceQrForSession(
+  sessionId: string,
 ): Promise<AttendanceActionState> {
-  const parsedSessionId = sessionIdSchema.safeParse(
-    readString(formData, "sessionId"),
-  );
-
-  if (!parsedSessionId.success) {
-    return { error: "Choose a valid attendance session." };
-  }
-
   try {
-    const { user, session } = await getSessionManager(parsedSessionId.data);
+    const { user, session } = await getSessionManager(sessionId);
+    const limit = await checkRateLimit("qr-rotate", `${user.id}:${session.id}`, {
+      limit: 10,
+      windowSeconds: 60,
+    });
+    if (!limit.allowed) {
+      throw new AttendanceActionError(rateLimitMessage(limit.retryAfterSeconds));
+    }
+
     const now = new Date();
 
     if (!session.isOpen || session.endsAt <= now) {
@@ -432,6 +439,8 @@ export async function rotateAttendanceQr(
     }
 
     const token = makeQrToken();
+    const expiresAt = getQrTokenExpiry(now, session.endsAt);
+    const requestContext = await getRequestAuditContext();
 
     await prisma.$transaction(async (transaction) => {
       const activeSession = await transaction.attendanceSession.updateMany({
@@ -458,7 +467,7 @@ export async function rotateAttendanceQr(
         data: {
           sessionId: session.id,
           tokenHash: hashToken(token),
-          expiresAt: session.endsAt,
+          expiresAt,
         },
       });
 
@@ -468,7 +477,11 @@ export async function rotateAttendanceQr(
           action: "ATTENDANCE_QR_ROTATED",
           entityType: "AttendanceSession",
           entityId: session.id,
-          metadata: { expiresAt: session.endsAt.toISOString() },
+          ipAddress: requestContext.ipAddress,
+          metadata: {
+            expiresAt: expiresAt.toISOString(),
+            userAgent: requestContext.userAgent,
+          },
         },
       });
     });
@@ -477,11 +490,33 @@ export async function rotateAttendanceQr(
     return {
       success: "QR code rotated. The previous code is no longer valid.",
       qrToken: token,
-      qrExpiresAt: session.endsAt.toISOString(),
+      qrExpiresAt: expiresAt.toISOString(),
+      sessionId: session.id,
     };
   } catch (error) {
     return actionError(error);
   }
+}
+
+export async function rotateAttendanceQr(
+  _previousState: AttendanceActionState,
+  formData: FormData,
+): Promise<AttendanceActionState> {
+  const parsedSessionId = sessionIdSchema.safeParse(readString(formData, "sessionId"));
+  if (!parsedSessionId.success) {
+    return { error: "Choose a valid attendance session." };
+  }
+  return rotateAttendanceQrForSession(parsedSessionId.data);
+}
+
+export async function rotateAttendanceQrToken(
+  sessionId: string,
+): Promise<AttendanceActionState> {
+  const parsedSessionId = sessionIdSchema.safeParse(sessionId);
+  if (!parsedSessionId.success) {
+    return { error: "Choose a valid attendance session." };
+  }
+  return rotateAttendanceQrForSession(parsedSessionId.data);
 }
 
 export async function closeAttendanceSession(
@@ -557,7 +592,7 @@ export async function submitQrAttendance(tokenValue: string): Promise<Attendance
     }
 
     const limit = await checkRateLimit("qr-check-in", user.id, {
-      limit: 10,
+      limit: 5,
       windowSeconds: 60,
     });
     if (!limit.allowed) {
@@ -583,6 +618,7 @@ export async function submitQrAttendance(tokenValue: string): Promise<Attendance
 
     const now = new Date();
     const tokenHash = hashToken(parsedToken.data);
+    const requestContext = await getRequestAuditContext();
 
     await prisma.$transaction(async (transaction) => {
       const qrToken = await transaction.qrToken.findUnique({
@@ -655,7 +691,7 @@ export async function submitQrAttendance(tokenValue: string): Promise<Attendance
         );
       }
 
-      await transaction.attendanceRecord.create({
+      const attendanceRecord = await transaction.attendanceRecord.create({
         data: {
           sessionId: qrToken.sessionId,
           studentId: student.id,
@@ -664,6 +700,7 @@ export async function submitQrAttendance(tokenValue: string): Promise<Attendance
           markedAt: now,
           verifiedAt: now,
         },
+        select: { id: true },
       });
 
       await transaction.auditLog.create({
@@ -671,11 +708,14 @@ export async function submitQrAttendance(tokenValue: string): Promise<Attendance
           actorId: user.id,
           action: "ATTENDANCE_QR_CHECK_IN",
           entityType: "AttendanceRecord",
+          entityId: attendanceRecord.id,
+          ipAddress: requestContext.ipAddress,
           metadata: {
             sessionId: qrToken.sessionId,
             studentId: student.id,
             courseCode: qrToken.session.courseOffering.course.code,
             method: "QR_CODE",
+            userAgent: requestContext.userAgent,
           },
         },
       });

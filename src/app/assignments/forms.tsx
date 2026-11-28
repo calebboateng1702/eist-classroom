@@ -164,10 +164,14 @@ export function StudentSubmissionForm({
   assignmentId,
   status,
   content,
+  submissionId,
+  fileName,
 }: {
   assignmentId: string;
   status?: string;
   content?: string | null;
+  submissionId?: string;
+  fileName?: string | null;
 }) {
   const [state, formAction, isPending] = useActionState(
     saveAssignmentSubmission,
@@ -182,8 +186,6 @@ export function StudentSubmissionForm({
         Your written response
         <textarea
           name="content"
-          required
-          minLength={1}
           maxLength={50000}
           rows={6}
           defaultValue={content ?? ""}
@@ -192,32 +194,59 @@ export function StudentSubmissionForm({
           placeholder="Write your response here..."
         />
       </label>
+      {fileName && submissionId ? (
+        <p className="text-sm text-slate-600">
+          Current document:{" "}
+          <a
+            href={`/api/private-documents/submission/${submissionId}`}
+            className="font-medium text-blue-800 underline"
+          >
+            {fileName}
+          </a>
+        </p>
+      ) : null}
       {locked ? (
         <p className="text-xs text-slate-500">
           This submission has been graded. Contact your instructor if you need a
           revision.
         </p>
       ) : (
-        <div className="flex flex-wrap gap-2">
-          <button
-            type="submit"
-            name="intent"
-            value="draft"
-            disabled={isPending}
-            className="rounded-lg border border-slate-300 px-3 py-2 text-sm font-semibold text-slate-700 hover:bg-slate-50 disabled:opacity-60"
-          >
-            Save draft
-          </button>
-          <button
-            type="submit"
-            name="intent"
-            value="submit"
-            disabled={isPending}
-            className="rounded-lg bg-[#174a7e] px-3 py-2 text-sm font-semibold text-white hover:bg-[#103b68] disabled:opacity-60"
-          >
-            {isPending ? "Saving..." : "Submit assignment"}
-          </button>
-        </div>
+        <>
+          <label className="block text-sm font-medium text-slate-700">
+            Attach a document (optional)
+            <input
+              type="file"
+              name="file"
+              accept=".pdf,.docx,.pptx,.xlsx,.txt"
+              disabled={isPending}
+              className="mt-1.5 block w-full rounded-lg border border-slate-300 bg-white px-3 py-2 text-sm text-slate-700 file:mr-3 file:rounded-md file:border-0 file:bg-slate-100 file:px-3 file:py-2 file:text-sm file:font-semibold"
+            />
+            <span className="mt-1 block text-xs font-normal text-slate-500">
+              PDF, DOCX, PPTX, XLSX, or TXT; maximum 10 MB. Attach a file or
+              write a response.
+            </span>
+          </label>
+          <div className="flex flex-wrap gap-2">
+            <button
+              type="submit"
+              name="intent"
+              value="draft"
+              disabled={isPending}
+              className="rounded-lg border border-slate-300 px-3 py-2 text-sm font-semibold text-slate-700 hover:bg-slate-50 disabled:opacity-60"
+            >
+              Save draft
+            </button>
+            <button
+              type="submit"
+              name="intent"
+              value="submit"
+              disabled={isPending}
+              className="rounded-lg bg-[#174a7e] px-3 py-2 text-sm font-semibold text-white hover:bg-[#103b68] disabled:opacity-60"
+            >
+              {isPending ? "Saving..." : "Submit assignment"}
+            </button>
+          </div>
+        </>
       )}
       <ActionMessage state={state} />
     </form>

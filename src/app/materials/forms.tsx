@@ -32,8 +32,8 @@ export function PublishMaterialForm({
       <div className="mb-5">
         <h2 className="font-semibold">Share a course resource</h2>
         <p className="mt-1 text-sm leading-5 text-slate-500">
-          Only secure HTTPS links are supported. Uploads are unavailable until
-          secure file storage is configured.
+          Add one secure HTTPS link or upload one document. Files are private
+          and visible only to enrolled students and assigned staff.
         </p>
       </div>
       {offerings.length ? (
@@ -74,12 +74,23 @@ export function PublishMaterialForm({
               name="externalUrl"
               type="url"
               inputMode="url"
-              required
               maxLength={2048}
               pattern="https://.*"
               className={fieldClassName}
               placeholder="https://example.edu/resource"
             />
+          </label>
+          <label className="block text-sm font-medium text-slate-700">
+            Or upload a document
+            <input
+              type="file"
+              name="file"
+              accept=".pdf,.docx,.pptx,.xlsx,.txt"
+              className="mt-1.5 block w-full rounded-lg border border-slate-300 bg-white px-3 py-2 text-sm text-slate-700 file:mr-3 file:rounded-md file:border-0 file:bg-slate-100 file:px-3 file:py-2 file:text-sm file:font-semibold"
+            />
+            <span className="mt-1 block text-xs font-normal text-slate-500">
+              PDF, DOCX, PPTX, XLSX, or TXT; maximum 10 MB.
+            </span>
           </label>
           <label className="block text-sm font-medium text-slate-700">
             Description (optional)

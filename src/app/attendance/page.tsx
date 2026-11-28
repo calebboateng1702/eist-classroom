@@ -154,6 +154,36 @@ async function StaffAttendance({
       })
     : []) as AttendanceSession[];
 
+  const qrRecordIds = sessions
+      .flatMap((session) =>
+        session.records
+          .filter((record) => record.method === "QR_CODE")
+          .map(({ id }) => id),
+      )
+      .slice(0, 5000);
+  const qrAuditEntries = qrRecordIds.length
+      ? await prisma.auditLog.findMany({
+          where: {
+            action: "ATTENDANCE_QR_CHECK_IN",
+            entityType: "AttendanceRecord",
+            entityId: { in: qrRecordIds },
+          },
+          select: {
+            entityId: true,
+            ipAddress: true,
+            metadata: true,
+            createdAt: true,
+          },
+          orderBy: { createdAt: "desc" },
+          take: 5000,
+        })
+      : [];
+  const qrAuditByRecord = new Map(
+      qrAuditEntries.flatMap((entry) =>
+        entry.entityId ? [[entry.entityId, entry] as const] : [],
+      ),
+  );
+
   const enrollmentPairs = [
     ...new Map(
       sessions.map((session) => [
@@ -228,6 +258,15 @@ async function StaffAttendance({
                       session.courseOffering.academicYearId,
                 );
                 const records = recordsBySession.get(session.id);
+                const qrAudit = session.records.flatMap((record) => {
+                  const entry = qrAuditByRecord.get(record.id);
+                  return entry ? [{ record, entry }] : [];
+                });
+                const distinctQrIps = new Set(
+                  qrAudit
+                    .map(({ entry }) => entry.ipAddress)
+                    .filter((ipAddress): ipAddress is string => Boolean(ipAddress)),
+                );
 
                 return (
                   <article
@@ -320,6 +359,36 @@ async function StaffAttendance({
                         </p>
                       )}
                     </div>
+                    {qrAudit.length ? (
+                      <details className="mt-4 rounded-lg border border-amber-200 bg-amber-50/60 p-4">
+                        <summary className="cursor-pointer text-sm font-semibold text-slate-800">
+                          QR check-in audit · {qrAudit.length} entries ·{" "}
+                          {distinctQrIps.size} distinct IPs
+                        </summary>
+                        <p className="mt-2 text-xs leading-5 text-slate-600">
+                          Network details are indicators for review, not proof of
+                          a student&apos;s location or identity.
+                        </p>
+                        <ul className="mt-3 divide-y divide-amber-100">
+                          {qrAudit.map(({ record, entry }) => (
+                            <li key={record.id} className="py-2 text-xs">
+                              <p className="font-semibold text-slate-800">
+                                {record.student.user.firstName}{" "}
+                                {record.student.user.lastName} ·{" "}
+                                {record.student.studentNumber}
+                              </p>
+                              <p className="mt-1 break-all text-slate-600">
+                                {formatDate(entry.createdAt)} · IP{" "}
+                                {entry.ipAddress ?? "unavailable from proxy"}
+                              </p>
+                              <p className="mt-1 break-all text-slate-500">
+                                {readUserAgent(entry.metadata) ?? "User agent not recorded"}
+                              </p>
+                            </li>
+                          ))}
+                        </ul>
+                      </details>
+                    ) : null}
                   </article>
                 );
               })}
@@ -540,4 +609,16 @@ function formatDate(date: Date) {
     timeStyle: "short",
     timeZone: "Africa/Accra",
   }).format(date);
+}
+
+function readUserAgent(metadata: unknown) {
+  if (
+    typeof metadata !== "object" ||
+    metadata === null ||
+    Array.isArray(metadata) ||
+    !("userAgent" in metadata)
+  ) {
+    return null;
+  }
+  return typeof metadata.userAgent === "string" ? metadata.userAgent : null;
 }

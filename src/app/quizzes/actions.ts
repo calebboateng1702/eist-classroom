@@ -667,7 +667,7 @@ export async function submitQuizAnswer(
       throw new QuizActionError("You do not have permission to submit quiz answers.");
     }
     const answerLimit = await checkRateLimit("quiz-answer", user.id, {
-      limit: 60,
+      limit: 30,
       windowSeconds: 60,
     });
     if (!answerLimit.allowed) {

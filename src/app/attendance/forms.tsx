@@ -1,6 +1,6 @@
 "use client";
 
-import { useActionState, useEffect, useState } from "react";
+import { useActionState, useCallback, useEffect, useRef, useState } from "react";
 import Image from "next/image";
 import QRCode from "qrcode";
 import type { AttendanceActionState } from "@/app/attendance/actions";
@@ -9,6 +9,7 @@ import {
   createAttendanceSession,
   recordManualAttendance,
   rotateAttendanceQr,
+  rotateAttendanceQrToken,
 } from "@/app/attendance/actions";
 
 const inputClassName =
@@ -106,6 +107,7 @@ export function CreateAttendanceForm({
               key={state.qrToken}
               token={state.qrToken}
               expiresAt={state.qrExpiresAt}
+              sessionId={state.sessionId ?? ""}
               title="Share this QR code with enrolled students"
             />
           ) : null}
@@ -245,6 +247,7 @@ export function AttendanceSessionControls({
           key={rotateState.qrToken}
           token={rotateState.qrToken}
           expiresAt={rotateState.qrExpiresAt}
+          sessionId={sessionId}
           title="New QR code — the previous code has been revoked"
         />
       ) : null}
@@ -275,20 +278,70 @@ function ActionMessage({ state }: { state: AttendanceActionState }) {
 function QrCodePanel({
   token,
   expiresAt,
+  sessionId,
   title,
 }: {
   token: string;
   expiresAt?: string;
+  sessionId: string;
   title: string;
 }) {
   const [image, setImage] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [copyMessage, setCopyMessage] = useState<string | null>(null);
+  const [displayToken, setDisplayToken] = useState(token);
+  const [displayExpiresAt, setDisplayExpiresAt] = useState(expiresAt);
+  const [remainingSeconds, setRemainingSeconds] = useState(0);
+  const [isRefreshing, setIsRefreshing] = useState(false);
+  const [refreshError, setRefreshError] = useState<string | null>(null);
+  const autoAttemptedForRef = useRef<string | null>(null);
+  const refreshingRef = useRef(false);
+
+  const refreshQr = useCallback(async () => {
+    if (!sessionId || refreshingRef.current) return;
+    refreshingRef.current = true;
+    setIsRefreshing(true);
+    setRefreshError(null);
+    try {
+      const result = await rotateAttendanceQrToken(sessionId);
+      if (!result.qrToken || !result.qrExpiresAt) {
+        setRefreshError(result.error ?? "Could not rotate the QR code.");
+        return;
+      }
+      setDisplayToken(result.qrToken);
+      setDisplayExpiresAt(result.qrExpiresAt);
+      setCopyMessage(null);
+    } catch (refreshError) {
+      console.error("Could not automatically rotate the attendance QR code:", refreshError);
+      setRefreshError("Could not refresh the QR code. Try refreshing it manually.");
+    } finally {
+      refreshingRef.current = false;
+      setIsRefreshing(false);
+    }
+  }, [sessionId]);
+
+  useEffect(() => {
+    if (!displayExpiresAt) return;
+    const updateCountdown = () => {
+      const seconds = Math.max(
+        0,
+        Math.ceil((new Date(displayExpiresAt).getTime() - Date.now()) / 1000),
+      );
+      setRemainingSeconds(seconds);
+      if (seconds <= 5 && autoAttemptedForRef.current !== displayExpiresAt) {
+        autoAttemptedForRef.current = displayExpiresAt;
+        void refreshQr();
+      }
+    };
+    updateCountdown();
+    const timer = window.setInterval(updateCountdown, 1000);
+    return () => window.clearInterval(timer);
+  }, [displayExpiresAt, refreshQr]);
 
   useEffect(() => {
     let active = true;
 
-    QRCode.toDataURL(token, {
+    QRCode.toDataURL(displayToken, {
       errorCorrectionLevel: "M",
       margin: 2,
       width: 256,
@@ -307,7 +360,7 @@ function QrCodePanel({
     return () => {
       active = false;
     };
-  }, [token]);
+  }, [displayToken]);
 
   return (
     <div className="mt-4 flex flex-col items-start gap-3 rounded-lg border border-slate-200 bg-slate-50 p-4 sm:flex-row sm:items-center">
@@ -332,17 +385,17 @@ function QrCodePanel({
         <h3 className="text-sm font-semibold">{title}</h3>
         <p className="mt-1 max-w-md text-xs leading-5 text-slate-500">
           Students must sign in and be enrolled in this class and academic year.
-          The code is stored as a hash and stops working when it expires, the
-          session closes, or it is rotated.
+          The code is stored as a hash, expires after 30 seconds, and refreshes
+          automatically while this page is open.
         </p>
         <p className="mt-2 break-all rounded bg-white px-2 py-1 font-mono text-[11px] text-slate-600">
-          Manual code: {token}
+          Manual code: {displayToken}
         </p>
         <button
           type="button"
           onClick={async () => {
             try {
-              await navigator.clipboard.writeText(token);
+              await navigator.clipboard.writeText(displayToken);
               setCopyMessage("Manual code copied.");
             } catch (copyError) {
               console.error("Could not copy the attendance QR token:", copyError);
@@ -355,19 +408,37 @@ function QrCodePanel({
         >
           Copy manual code
         </button>
+        <button
+          type="button"
+          onClick={() => void refreshQr()}
+          disabled={isRefreshing}
+          className="ml-4 mt-2 text-xs font-semibold text-blue-800 underline disabled:opacity-60"
+        >
+          {isRefreshing ? "Refreshing…" : "Refresh QR now"}
+        </button>
+        {displayExpiresAt ? (
+          <p className="mt-2 text-xs font-semibold text-amber-800" aria-live="off">
+            Refreshing in {remainingSeconds}s
+          </p>
+        ) : null}
+        {refreshError ? (
+          <p role="alert" className="mt-2 text-xs font-medium text-red-700">
+            {refreshError}
+          </p>
+        ) : null}
         {copyMessage ? (
           <p role="status" className="mt-1 text-xs text-slate-600">
             {copyMessage}
           </p>
         ) : null}
-        {expiresAt ? (
+        {displayExpiresAt ? (
           <p className="mt-2 text-xs font-medium text-slate-600">
             Expires:{" "}
             {new Intl.DateTimeFormat("en-GH", {
               dateStyle: "medium",
               timeStyle: "short",
               timeZone: "Africa/Accra",
-            }).format(new Date(expiresAt))}{" "}
+            }).format(new Date(displayExpiresAt))}{" "}
             (Ghana time, GMT)
           </p>
         ) : null}

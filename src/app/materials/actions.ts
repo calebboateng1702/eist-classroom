@@ -5,6 +5,12 @@ import { revalidatePath } from "next/cache";
 import { z } from "zod";
 import { getCurrentUser } from "@/lib/current-user";
 import { prisma } from "@/lib/prisma";
+import { checkRateLimit, rateLimitMessage } from "@/lib/rate-limit";
+import {
+  deletePrivateDocument,
+  uploadPrivateDocument,
+  validateDocumentFile,
+} from "@/lib/private-file-storage";
 
 export type MaterialActionState = {
   error?: string;
@@ -26,7 +32,6 @@ const materialSchema = z.object({
   externalUrl: z
     .string()
     .trim()
-    .min(1, "Enter a secure HTTPS link.")
     .max(2048)
     .url("Enter a valid HTTPS link.")
     .refine((value) => {
@@ -41,7 +46,9 @@ const materialSchema = z.object({
       } catch {
         return false;
       }
-    }, "Materials must use an HTTPS URL without embedded credentials."),
+    }, "Materials must use an HTTPS URL without embedded credentials.")
+    .optional()
+    .or(z.literal("").transform(() => undefined)),
 });
 
 function readString(formData: FormData, key: string) {
@@ -110,9 +117,50 @@ export async function publishLearningMaterial(
     return { error: validationMessage(parsed.error) };
   }
 
+  let uploadedDocument: Awaited<ReturnType<typeof uploadPrivateDocument>> | null = null;
+  let materialPublished = false;
   try {
     const actor = await getMaterialManager(parsed.data.courseOfferingId);
-    const url = new URL(parsed.data.externalUrl);
+    const uploadLimit = await checkRateLimit("learning-material-upload", actor.id, {
+      limit: 20,
+      windowSeconds: 10 * 60,
+    });
+    if (!uploadLimit.allowed) {
+      throw new MaterialActionError(rateLimitMessage(uploadLimit.retryAfterSeconds));
+    }
+
+    let file: File | null = null;
+    let contentType: string | null = null;
+    try {
+      const validatedFile = await validateDocumentFile(formData.get("file"));
+      file = validatedFile?.file ?? null;
+      contentType = validatedFile?.contentType ?? null;
+    } catch (error) {
+      throw new MaterialActionError(
+        error instanceof Error ? error.message : "The selected file is invalid.",
+      );
+    }
+    if (Boolean(parsed.data.externalUrl) === Boolean(file)) {
+      throw new MaterialActionError("Provide either an HTTPS link or one document upload.");
+    }
+
+    if (file && contentType) {
+      try {
+        uploadedDocument = await uploadPrivateDocument(
+          `materials/${parsed.data.courseOfferingId}/${actor.id}`,
+          file,
+          contentType,
+        );
+      } catch (error) {
+        throw new MaterialActionError(
+          error instanceof Error ? error.message : "The document upload failed.",
+        );
+      }
+    }
+
+    const url = parsed.data.externalUrl
+      ? new URL(parsed.data.externalUrl)
+      : null;
     await prisma.$transaction(async (transaction) => {
       const offering = await transaction.courseOffering.findFirst({
         where: {
@@ -137,8 +185,15 @@ export async function publishLearningMaterial(
           uploadedById: actor.id,
           title: parsed.data.title,
           description: parsed.data.description || null,
-          type: "LINK",
-          externalUrl: url.toString(),
+          type: uploadedDocument
+            ? uploadedDocument.contentType.includes("presentation")
+              ? "PRESENTATION"
+              : "DOCUMENT"
+            : "LINK",
+          externalUrl: url?.toString() ?? null,
+          fileUrl: uploadedDocument?.key ?? null,
+          fileName: uploadedDocument?.fileName ?? null,
+          fileSize: uploadedDocument ? BigInt(uploadedDocument.fileSize) : null,
         },
         select: { id: true },
       });
@@ -154,17 +209,34 @@ export async function publishLearningMaterial(
             classId: offering.classId,
             academicYearId: offering.academicYearId,
             title: parsed.data.title,
-            host: url.hostname,
+            host: url?.hostname ?? null,
+            fileName: uploadedDocument?.fileName ?? null,
+            fileSize: uploadedDocument?.fileSize ?? null,
           },
         },
       });
 
     });
+    materialPublished = true;
 
     revalidatePath("/materials");
     revalidatePath("/");
     return { success: "Learning material published." };
   } catch (error) {
+    if (uploadedDocument && !materialPublished) {
+      try {
+        await deletePrivateDocument(uploadedDocument.key);
+      } catch (cleanupError) {
+        console.error("Could not clean up an incomplete learning-material upload:", cleanupError);
+      }
+    }
+    if (
+      !(error instanceof MaterialActionError) &&
+      error instanceof Error &&
+      error.message.startsWith("Private file storage")
+    ) {
+      throw error;
+    }
     return actionError(error);
   }
 }

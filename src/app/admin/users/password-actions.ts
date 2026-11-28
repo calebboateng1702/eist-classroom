@@ -6,6 +6,8 @@ import { z } from "zod";
 import { auth } from "@/lib/auth";
 import { getCurrentUser } from "@/lib/current-user";
 import { prisma } from "@/lib/prisma";
+import { checkRateLimit, rateLimitMessage } from "@/lib/rate-limit";
+import { getRequestAuditContext } from "@/lib/request-audit-context";
 
 export type PasswordActionState = {
   error?: string;
@@ -41,6 +43,14 @@ export async function changePassword(
     redirect("/login");
   }
 
+  const limit = await checkRateLimit("password-change", user.id, {
+    limit: 5,
+    windowSeconds: 15 * 60,
+  });
+  if (!limit.allowed) {
+    return { error: rateLimitMessage(limit.retryAfterSeconds) };
+  }
+
   try {
     await auth.api.changePassword({
       headers: await headers(),
@@ -58,6 +68,7 @@ export async function changePassword(
     return { error: "The current password could not be verified or the password change failed." };
   }
 
+  const requestContext = await getRequestAuditContext();
   await prisma.$transaction(async (transaction) => {
     await transaction.user.update({
       where: { id: user.id },
@@ -69,6 +80,8 @@ export async function changePassword(
         action: "PASSWORD_CHANGED",
         entityType: "User",
         entityId: user.id,
+        ipAddress: requestContext.ipAddress,
+        metadata: { userAgent: requestContext.userAgent },
       },
     });
   });

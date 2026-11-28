@@ -11,6 +11,9 @@ product specification.
 3. Generate an authentication secret with `openssl rand -base64 32` and set
    it as `BETTER_AUTH_SECRET`.
 4. Keep `BETTER_AUTH_URL=http://localhost:3000` for local development.
+   To test document uploads, create a private Supabase Storage bucket and set
+   `SUPABASE_URL`, `SUPABASE_SECRET_KEY`, and `SUPABASE_STORAGE_BUCKET`
+   in `.env`; uploads stay unavailable until these values are configured.
 5. Apply migrations with `npx prisma migrate dev`.
 6. Generate the Prisma client with `npx prisma generate`.
 7. Seed roles and permissions with `npm run db:seed`.
@@ -53,6 +56,22 @@ accounts and the signed-in operator are protected from status changes there.
 - Configure trusted proxy/IP headers for the selected hosting provider and
   review rate limits, database access, backups, retention, and incident response
   before launch.
+- To enable private document uploads, create a **private** Supabase Storage
+  bucket named `eist-documents` (or set `SUPABASE_STORAGE_BUCKET`) with a 10 MB
+  file-size limit. Set `SUPABASE_URL` and `SUPABASE_SECRET_KEY` (or the legacy
+  `SUPABASE_SERVICE_ROLE_KEY`) through
+  the hosting provider's secret manager; never expose the service-role key to
+  the browser or commit it. The application accepts PDF, DOCX, PPTX, XLSX, and
+  TXT files, validates their extension, MIME type, and basic signature, and
+  serves them only after checking the signed-in user's enrollment or assigned
+  staff permissions. Configure the bucket's allowed MIME types to match those
+  formats.
+- Configure the trusted reverse proxy to set/overwrite `X-Real-IP`; attendance
+  and password audit records use that header and record the user agent.
+- Security headers are configured in `next.config.ts`, and a nonce-based CSP
+  is applied by `proxy.ts`. The quiz PDF worker and English OCR worker/model
+  are served from pinned local dependencies under `/ocr-assets`; keep those
+  dependencies aligned with the asset route when upgrading them.
 - Do not enable facial recognition without the institutional approvals and
   privacy safeguards required by the product specification.
 
@@ -84,16 +103,23 @@ corrections, and student check-in by camera or manual token entry. QR tokens are
 stored as SHA-256 hashes and check-in is restricted to the session window and
 active class/year enrolment. Staff permissions are scoped to assigned course
 offerings unless the account has the global attendance-management permission.
+QR tokens expire after 30 seconds and rotate automatically while the staff
+session page remains open; prior tokens are revoked on rotation. Check-in also
+requires an authenticated active student account and active class/year
+enrolment, and is limited to five submissions per minute per user. Successful
+QR check-ins and rotations record the trusted proxy IP and user agent in audit
+logs, which assigned staff can review from each session's attendance panel.
+QR sharing remains possible within the 30-second validity window, so this is
+not proof of physical presence.
 Attendance times are entered and displayed as Ghana time (GMT); QR check-in
 records `PRESENT` because the lateness threshold is not defined by the product
 specification. The assignment workflow supports staff drafts and publishing,
-student text submissions, late-submission status, grading, feedback, and audit
-logging; access is scoped to the student's active class/year enrolment or the
-staff member's assigned course offering. File uploads are intentionally
-unavailable until secure file storage and file validation are configured.
-The learning-material workflow supports publishing HTTPS links to assigned
-course offerings and displaying them to actively enrolled students and
-assigned staff. Uploads remain disabled until secure storage is configured.
+student text and document submissions, late-submission status, grading,
+feedback, and audit logging; access is scoped to the student's active
+class/year enrolment or the staff member's assigned course offering. The
+learning-material workflow supports publishing HTTPS links or private document
+uploads and displaying them to actively enrolled students and assigned staff.
+Uploads require the Supabase private-bucket configuration above.
 The quiz workflow supports staff-authored sequential multiple-choice,
 multiple-select, and true/false questions; timed student attempts; server-side
 scoring; optional question randomisation; and role-scoped attempt results.
@@ -104,10 +130,11 @@ questions from selectable-text or scanned PDFs using browser-side text
 extraction and English OCR. Import expects numbered questions, A–H options,
 and inline answer markers; staff must review and verify extracted content
 before saving. PDF files are processed in the browser and are not uploaded;
-OCR downloads its worker and English language model from public CDNs. Reports
-provide institution-wide or assigned-course activity summaries for authorized
-staff, and personal attendance marks, assignment statuses, and quiz results
-for students. Unmarked attendance sessions are not inferred as absences.
+the PDF worker, OCR worker, wasm core, and English language model are served
+from local pinned dependencies. Quiz attempts are rate limited per student.
+Reports provide institution-wide or assigned-course activity summaries for
+authorized staff, and personal attendance marks, assignment statuses, and
+quiz results for students. Unmarked attendance sessions are not inferred as absences.
 Reports can be exported as role-scoped CSV files; exports are private,
 non-cacheable, bounded, and protect spreadsheet applications from formula
 injection. Staff can also export an authorized session register, including
@@ -121,8 +148,8 @@ count, and mark individual or all notifications as read. Email and push
 delivery are not configured.
 Users can update their own name and optional phone number at `/settings`, and
 change their password after verifying the current password; password changes
-revoke other sessions. Email addresses and academic identity are not
-self-editable.
+revoke other sessions and are limited to five attempts per 15 minutes.
+Email addresses and academic identity are not self-editable.
 
 Existing `User.passwordHash` values are not automatically converted to
 Better Auth credential accounts because their hash format has not been

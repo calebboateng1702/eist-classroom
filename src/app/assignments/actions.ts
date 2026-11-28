@@ -5,6 +5,12 @@ import { revalidatePath } from "next/cache";
 import { z } from "zod";
 import { getCurrentUser } from "@/lib/current-user";
 import { prisma } from "@/lib/prisma";
+import { checkRateLimit, rateLimitMessage } from "@/lib/rate-limit";
+import {
+  deletePrivateDocument,
+  uploadPrivateDocument,
+  validateDocumentFile,
+} from "@/lib/private-file-storage";
 
 export type AssignmentActionState = {
   error?: string;
@@ -39,7 +45,7 @@ const assignmentSchema = z.object({
 
 const submissionSchema = z.object({
   assignmentId: uuidSchema,
-  content: z.string().trim().min(1, "Enter your assignment response.").max(50000),
+  content: z.string().trim().max(50000),
   intent: z.enum(["draft", "submit"]),
 });
 
@@ -325,6 +331,8 @@ export async function saveAssignmentSubmission(
     return { error: validationMessage(parsed.error) };
   }
 
+  let uploadedDocument: Awaited<ReturnType<typeof uploadPrivateDocument>> | null = null;
+  let submissionSaved = false;
   try {
     const user = await getCurrentUser();
     if (!user) {
@@ -332,6 +340,29 @@ export async function saveAssignmentSubmission(
     }
     if (!user.permissions.includes("assignments.submit.own")) {
       throw new AssignmentActionError("You do not have permission to submit assignments.");
+    }
+
+    const uploadLimit = await checkRateLimit("assignment-submission", user.id, {
+      limit: 20,
+      windowSeconds: 10 * 60,
+    });
+    if (!uploadLimit.allowed) {
+      throw new AssignmentActionError(rateLimitMessage(uploadLimit.retryAfterSeconds));
+    }
+
+    let file: File | null = null;
+    let contentType: string | null = null;
+    try {
+      const validatedFile = await validateDocumentFile(formData.get("file"));
+      file = validatedFile?.file ?? null;
+      contentType = validatedFile?.contentType ?? null;
+    } catch (error) {
+      throw new AssignmentActionError(
+        error instanceof Error ? error.message : "The selected file is invalid.",
+      );
+    }
+    if (!parsed.data.content && !file) {
+      throw new AssignmentActionError("Write a response or attach a document.");
     }
 
     const student = await prisma.student.findFirst({
@@ -376,23 +407,37 @@ export async function saveAssignmentSubmission(
           ? "LATE"
           : "SUBMITTED";
 
-    await prisma.$transaction(async (transaction) => {
-      const enrollment = await transaction.classEnrollment.findFirst({
-        where: {
-          studentId: student.id,
-          classId: assignment.courseOffering.classId,
-          academicYearId: assignment.courseOffering.academicYearId,
-          isActive: true,
-        },
-        select: { id: true },
-      });
+    const enrollment = await prisma.classEnrollment.findFirst({
+      where: {
+        studentId: student.id,
+        classId: assignment.courseOffering.classId,
+        academicYearId: assignment.courseOffering.academicYearId,
+        isActive: true,
+      },
+      select: { id: true },
+    });
+    if (!enrollment) {
+      throw new AssignmentActionError(
+        "You are not actively enrolled in this course's class.",
+      );
+    }
 
-      if (!enrollment) {
+    if (file && contentType) {
+      try {
+        uploadedDocument = await uploadPrivateDocument(
+          `submissions/${assignment.id}/${student.id}`,
+          file,
+          contentType,
+        );
+      } catch (error) {
         throw new AssignmentActionError(
-          "You are not actively enrolled in this course's class.",
+          error instanceof Error ? error.message : "The document upload failed.",
         );
       }
+    }
 
+    let previousFileKey: string | null = null;
+    await prisma.$transaction(async (transaction) => {
       const existing = await transaction.assignmentSubmission.findUnique({
         where: {
           assignmentId_studentId: {
@@ -400,9 +445,12 @@ export async function saveAssignmentSubmission(
             studentId: student.id,
           },
         },
-        select: { id: true, status: true, updatedAt: true },
+        select: { id: true, status: true, updatedAt: true, fileUrl: true },
       });
 
+      if (!parsed.data.content && !uploadedDocument && !existing?.fileUrl) {
+        throw new AssignmentActionError("Write a response or attach a document.");
+      }
       if (
         parsed.data.intent === "draft" &&
         existing &&
@@ -420,13 +468,22 @@ export async function saveAssignmentSubmission(
 
       let submissionId: string;
       const submissionData = {
-        content: parsed.data.content,
+        content: parsed.data.content || null,
         status,
         submittedAt: parsed.data.intent === "submit" ? now : null,
+        ...(uploadedDocument
+          ? {
+              fileUrl: uploadedDocument.key,
+              fileName: uploadedDocument.fileName,
+            }
+          : {}),
       };
 
       if (existing) {
         submissionId = existing.id;
+        if (uploadedDocument && existing.fileUrl) {
+          previousFileKey = existing.fileUrl;
+        }
         const updated = await transaction.assignmentSubmission.updateMany({
           where: {
             id: existing.id,
@@ -447,6 +504,8 @@ export async function saveAssignmentSubmission(
             ...submissionData,
             assignmentId: assignment.id,
             studentId: student.id,
+            fileUrl: uploadedDocument?.key ?? null,
+            fileName: uploadedDocument?.fileName ?? null,
           },
           select: { id: true },
         });
@@ -467,22 +526,44 @@ export async function saveAssignmentSubmission(
             studentId: student.id,
             status,
             contentLength: parsed.data.content.length,
+            fileName: uploadedDocument?.fileName ?? null,
+            fileSize: uploadedDocument?.fileSize ?? null,
           },
         },
       });
 
     });
+    submissionSaved = true;
+
+    let oldFileCleanupFailed = false;
+    if (previousFileKey && previousFileKey !== uploadedDocument?.key) {
+      try {
+        await deletePrivateDocument(previousFileKey);
+      } catch (error) {
+        oldFileCleanupFailed = true;
+        console.error("Could not remove a replaced assignment attachment:", error);
+      }
+    }
 
     revalidatePath("/assignments");
     return {
       success:
-        parsed.data.intent === "draft"
-          ? "Draft saved."
-          : isLate
-            ? "Late submission recorded."
-            : "Assignment submitted.",
+        oldFileCleanupFailed
+          ? "Your submission was saved, but the replaced attachment could not be removed. Contact support."
+          : parsed.data.intent === "draft"
+            ? "Draft saved."
+            : isLate
+              ? "Late submission recorded."
+              : "Assignment submitted.",
     };
   } catch (error) {
+    if (uploadedDocument && !submissionSaved) {
+      try {
+        await deletePrivateDocument(uploadedDocument.key);
+      } catch (cleanupError) {
+        console.error("Could not clean up an incomplete assignment upload:", cleanupError);
+      }
+    }
     return actionError(error);
   }
 }

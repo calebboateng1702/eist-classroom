@@ -108,6 +108,8 @@ async function StaffAssignments({
               id: true,
               status: true,
               content: true,
+              fileName: true,
+              fileUrl: true,
               submittedAt: true,
               student: {
                 select: {
@@ -223,6 +225,14 @@ async function StaffAssignments({
                                 <div className="mt-3 whitespace-pre-wrap rounded bg-slate-50 p-3 text-sm leading-6 text-slate-700">
                                   {submission.content || "No response content."}
                                 </div>
+                                {submission.fileUrl && submission.fileName ? (
+                                  <a
+                                    href={`/api/private-documents/submission/${submission.id}`}
+                                    className="mt-3 inline-flex text-sm font-medium text-blue-800 underline"
+                                  >
+                                    Download {submission.fileName}
+                                  </a>
+                                ) : null}
                                 <GradeSubmissionForm
                                   submissionId={submission.id}
                                   maxScore={assignment.maxScore}
@@ -319,6 +329,9 @@ async function StudentAssignments({ userId }: { userId: string }) {
             select: {
               status: true,
               content: true,
+              id: true,
+              fileName: true,
+              fileUrl: true,
               submittedAt: true,
               feedback: {
                 select: {
@@ -411,6 +424,8 @@ async function StudentAssignments({ userId }: { userId: string }) {
                     assignmentId={assignment.id}
                     status={submission?.status}
                     content={submission?.content}
+                    submissionId={submission?.id}
+                    fileName={submission?.fileName}
                   />
                 </article>
               );
