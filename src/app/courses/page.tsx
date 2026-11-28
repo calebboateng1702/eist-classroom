@@ -1,0 +1,475 @@
+import {
+  BookOpen,
+  CalendarDays,
+  ClipboardList,
+  FileText,
+} from "lucide-react";
+import Link from "next/link";
+import { redirect } from "next/navigation";
+import { Suspense, type ReactNode } from "react";
+import { getCurrentUser } from "@/lib/current-user";
+import { prisma } from "@/lib/prisma";
+
+export default function CoursesPage() {
+  return (
+    <Suspense fallback={<CoursesLoading />}>
+      <CoursesContent />
+    </Suspense>
+  );
+}
+
+async function CoursesContent() {
+  const user = await getCurrentUser();
+  if (!user) {
+    redirect("/login");
+  }
+
+  const viewAll = user.permissions.includes("courses.manage");
+  if (
+    !viewAll &&
+    !user.permissions.includes("courses.view.assigned") &&
+    !user.permissions.includes("courses.view.enrolled")
+  ) {
+    return (
+      <main className="mx-auto max-w-xl px-5 py-20">
+        <h1 className="text-xl font-semibold">Courses unavailable</h1>
+        <p className="mt-2 text-sm leading-6 text-slate-600">
+          Your account does not have course access. Ask an administrator if you
+          need this feature.
+        </p>
+        <BackLink />
+      </main>
+    );
+  }
+
+  if (!viewAll && user.permissions.includes("courses.view.enrolled")) {
+    return <StudentCourses userId={user.id} />;
+  }
+  return <StaffCourses userId={user.id} viewAll={viewAll} />;
+}
+
+async function StaffCourses({
+  userId,
+  viewAll,
+}: {
+  userId: string;
+  viewAll: boolean;
+}) {
+  const offerings = await prisma.courseOffering.findMany({
+    where: {
+      course: { isActive: true },
+      academicClass: { isActive: true },
+      ...(viewAll ? {} : { staff: { some: { userId } } }),
+    },
+    select: {
+      id: true,
+      course: {
+        select: {
+          code: true,
+          title: true,
+          description: true,
+          creditHours: true,
+          programme: { select: { code: true, name: true } },
+        },
+      },
+      academicClass: { select: { code: true, name: true, level: true } },
+      academicYear: { select: { code: true, name: true, isCurrent: true } },
+      semester: { select: { name: true, number: true } },
+      staff: {
+        select: {
+          user: { select: { id: true, firstName: true, lastName: true } },
+        },
+      },
+      _count: {
+        select: {
+          attendanceSessions: true,
+          assignments: { where: { publishedAt: { not: null } } },
+          materials: true,
+          quizzes: { where: { status: "PUBLISHED" } },
+        },
+      },
+    },
+    orderBy: [
+      { academicYear: { startsAt: "desc" } },
+      { semester: { number: "desc" } },
+      { course: { code: "asc" } },
+    ],
+    take: 200,
+  });
+
+  return (
+    <main className="mx-auto min-h-screen max-w-6xl px-5 py-8 text-slate-900 sm:px-8 sm:py-10">
+      <WorkspaceHeader subtitle={viewAll ? "Course catalogue" : "Your teaching"} />
+      <section className="mt-7">
+        <h1 className="text-xl font-semibold">
+          {viewAll ? "Active course offerings" : "Assigned courses"}
+        </h1>
+        <p className="mt-1 text-sm leading-6 text-slate-500">
+          {viewAll
+            ? "Courses are shown with their active class and academic period."
+            : "Only course offerings assigned to your account are shown."}
+        </p>
+        {offerings.length ? (
+          <div className="mt-5 grid gap-4 md:grid-cols-2">
+            {offerings.map((offering) => (
+              <article
+                key={offering.id}
+                className="rounded-xl border border-slate-200 bg-white p-5"
+              >
+                <div className="flex items-start justify-between gap-3">
+                  <div>
+                    <p className="text-xs font-semibold tracking-wide text-blue-800">
+                      {offering.course.code}
+                    </p>
+                    <Link
+                      href={`/courses/${offering.id}`}
+                      className="mt-1 block text-lg font-semibold hover:text-blue-800"
+                    >
+                      {offering.course.title}
+                    </Link>
+                  </div>
+                  <BookOpen
+                    size={20}
+                    className="shrink-0 text-slate-400"
+                    aria-hidden="true"
+                  />
+                </div>
+                <p className="mt-2 text-sm text-slate-600">
+                  {offering.academicClass.code} — {offering.academicClass.name}
+                  {" · "}
+                  {offering.academicYear.code}, {offering.semester.name}
+                </p>
+                <div className="mt-4 flex flex-wrap gap-2 text-xs text-slate-500">
+                  <span className="rounded-full bg-slate-100 px-2.5 py-1">
+                    {offering.course.creditHours} credit hours
+                  </span>
+                  {offering.course.programme ? (
+                    <span className="rounded-full bg-slate-100 px-2.5 py-1">
+                      {offering.course.programme.code}
+                    </span>
+                  ) : null}
+                </div>
+                {offering.course.description ? (
+                  <p className="mt-4 line-clamp-3 text-sm leading-5 text-slate-600">
+                    {offering.course.description}
+                  </p>
+                ) : null}
+                <p className="mt-4 text-xs text-slate-500">
+                  Teaching team:{" "}
+                  {offering.staff.length
+                    ? offering.staff
+                        .map(({ user: staff }) => `${staff.firstName} ${staff.lastName}`)
+                        .join(", ")
+                    : "No staff assigned"}
+                </p>
+                <div className="mt-4 grid grid-cols-2 gap-2 border-t border-slate-100 pt-4 text-xs text-slate-600">
+                  <CourseMetric
+                    icon={CalendarDays}
+                    label="Attendance sessions"
+                    value={offering._count.attendanceSessions}
+                  />
+                  <CourseMetric
+                    icon={ClipboardList}
+                    label="Assignments"
+                    value={offering._count.assignments}
+                  />
+                  <CourseMetric
+                    icon={FileText}
+                    label="Resources"
+                    value={offering._count.materials}
+                  />
+                  <CourseMetric
+                    icon={BookOpen}
+                    label="Published quizzes"
+                    value={offering._count.quizzes}
+                  />
+                </div>
+                <div className="mt-4 flex flex-wrap gap-x-4 gap-y-2 border-t border-slate-100 pt-4 text-xs font-semibold text-blue-800">
+                  <Link href={`/courses/${offering.id}`} className="hover:underline">
+                    Course overview
+                  </Link>
+                  <Link href="/assignments" className="hover:underline">
+                    Assignments
+                  </Link>
+                  <Link href="/attendance" className="hover:underline">
+                    Attendance
+                  </Link>
+                  <Link href="/materials" className="hover:underline">
+                    Materials
+                  </Link>
+                  <Link href="/quizzes" className="hover:underline">
+                    Quizzes
+                  </Link>
+                  <Link href="/announcements" className="hover:underline">
+                    Announcements
+                  </Link>
+                </div>
+              </article>
+            ))}
+          </div>
+        ) : (
+          <EmptyState>
+            {viewAll
+              ? "No active course offerings are available."
+              : "You do not have any active assigned course offerings yet."}
+          </EmptyState>
+        )}
+        {offerings.length === 200 ? (
+          <p className="mt-2 text-xs text-slate-500">
+            Showing the first 200 course offerings.
+          </p>
+        ) : null}
+      </section>
+    </main>
+  );
+}
+
+async function StudentCourses({ userId }: { userId: string }) {
+  const student = await prisma.student.findFirst({
+    where: {
+      userId,
+      user: {
+        status: "ACTIVE",
+        userRoles: { some: { role: { name: "STUDENT" } } },
+      },
+    },
+    select: { id: true, studentNumber: true },
+  });
+  if (!student) {
+    return (
+      <main className="mx-auto min-h-screen max-w-4xl px-5 py-8 sm:px-8 sm:py-10">
+        <WorkspaceHeader subtitle="My courses" />
+        <EmptyState>
+          Your account does not have an active student profile. Contact your
+          administrator.
+        </EmptyState>
+      </main>
+    );
+  }
+
+  const enrollments = await prisma.classEnrollment.findMany({
+    where: { studentId: student.id, isActive: true },
+    select: { classId: true, academicYearId: true },
+  });
+  const offerings = enrollments.length
+    ? await prisma.courseOffering.findMany({
+        where: {
+          OR: enrollments.map(({ classId, academicYearId }) => ({
+            classId,
+            academicYearId,
+          })),
+          course: { isActive: true },
+          academicClass: { isActive: true },
+        },
+        select: {
+          id: true,
+          course: {
+            select: {
+              code: true,
+              title: true,
+              description: true,
+              creditHours: true,
+              programme: { select: { code: true } },
+            },
+          },
+          academicClass: { select: { code: true, name: true } },
+          academicYear: { select: { code: true, isCurrent: true } },
+          semester: { select: { name: true } },
+          staff: {
+            select: {
+              user: { select: { firstName: true, lastName: true } },
+            },
+          },
+          _count: {
+            select: {
+              attendanceSessions: true,
+              assignments: { where: { publishedAt: { not: null } } },
+              materials: true,
+              quizzes: { where: { status: "PUBLISHED" } },
+            },
+          },
+        },
+        orderBy: [
+          { academicYear: { startsAt: "desc" } },
+          { course: { code: "asc" } },
+        ],
+        take: 200,
+      })
+    : [];
+
+  return (
+    <main className="mx-auto min-h-screen max-w-6xl px-5 py-8 text-slate-900 sm:px-8 sm:py-10">
+      <WorkspaceHeader subtitle={`My courses · ${student.studentNumber}`} />
+      <section className="mt-7">
+        <h1 className="text-xl font-semibold">Your enrolled courses</h1>
+        <p className="mt-1 text-sm leading-6 text-slate-500">
+          Course offerings are limited to your active class and academic-year
+          enrolments.
+        </p>
+        {offerings.length ? (
+          <div className="mt-5 grid gap-4 md:grid-cols-2">
+            {offerings.map((offering) => (
+              <article
+                key={offering.id}
+                className="rounded-xl border border-slate-200 bg-white p-5"
+              >
+                <div className="flex items-start justify-between gap-3">
+                  <div>
+                    <p className="text-xs font-semibold tracking-wide text-blue-800">
+                      {offering.course.code}
+                    </p>
+                    <Link
+                      href={`/courses/${offering.id}`}
+                      className="mt-1 block text-lg font-semibold hover:text-blue-800"
+                    >
+                      {offering.course.title}
+                    </Link>
+                  </div>
+                  <BookOpen size={20} className="shrink-0 text-slate-400" aria-hidden="true" />
+                </div>
+                <p className="mt-2 text-sm text-slate-600">
+                  {offering.academicClass.code} — {offering.academicClass.name}
+                  {" · "}
+                  {offering.academicYear.code}, {offering.semester.name}
+                </p>
+                <div className="mt-4 flex flex-wrap gap-2 text-xs text-slate-500">
+                  <span className="rounded-full bg-slate-100 px-2.5 py-1">
+                    {offering.course.creditHours} credit hours
+                  </span>
+                  {offering.academicYear.isCurrent ? (
+                    <span className="rounded-full bg-emerald-50 px-2.5 py-1 text-emerald-800">
+                      Current academic year
+                    </span>
+                  ) : null}
+                </div>
+                {offering.course.description ? (
+                  <p className="mt-4 line-clamp-3 text-sm leading-5 text-slate-600">
+                    {offering.course.description}
+                  </p>
+                ) : null}
+                <p className="mt-4 text-xs text-slate-500">
+                  Teaching team:{" "}
+                  {offering.staff.length
+                    ? offering.staff
+                        .map(({ user: staff }) => `${staff.firstName} ${staff.lastName}`)
+                        .join(", ")
+                    : "Not assigned yet"}
+                </p>
+                <div className="mt-4 grid grid-cols-2 gap-2 border-t border-slate-100 pt-4 text-xs text-slate-600">
+                  <CourseMetric
+                    icon={CalendarDays}
+                    label="Attendance sessions"
+                    value={offering._count.attendanceSessions}
+                  />
+                  <CourseMetric
+                    icon={ClipboardList}
+                    label="Assignments"
+                    value={offering._count.assignments}
+                  />
+                  <CourseMetric
+                    icon={FileText}
+                    label="Resources"
+                    value={offering._count.materials}
+                  />
+                  <CourseMetric
+                    icon={BookOpen}
+                    label="Published quizzes"
+                    value={offering._count.quizzes}
+                  />
+                </div>
+                <div className="mt-4 flex flex-wrap gap-x-4 gap-y-2 border-t border-slate-100 pt-4 text-xs font-semibold text-blue-800">
+                  <Link href={`/courses/${offering.id}`} className="hover:underline">
+                    Course overview
+                  </Link>
+                  <Link href="/assignments" className="hover:underline">
+                    Assignments
+                  </Link>
+                  <Link href="/attendance" className="hover:underline">
+                    Attendance
+                  </Link>
+                  <Link href="/materials" className="hover:underline">
+                    Materials
+                  </Link>
+                  <Link href="/quizzes" className="hover:underline">
+                    Quizzes
+                  </Link>
+                  <Link href="/announcements" className="hover:underline">
+                    Announcements
+                  </Link>
+                </div>
+              </article>
+            ))}
+          </div>
+        ) : (
+          <EmptyState>
+            No active course offerings are available for your enrolments.
+          </EmptyState>
+        )}
+      </section>
+    </main>
+  );
+}
+
+function WorkspaceHeader({ subtitle }: { subtitle: string }) {
+  return (
+    <header className="flex items-center justify-between">
+      <div>
+        <Link href="/" className="text-xs font-semibold tracking-wide text-[#174a7e]">
+          EIST CLASSROOM
+        </Link>
+        <p className="mt-1 text-sm text-slate-600">{subtitle}</p>
+      </div>
+      <BackLink />
+    </header>
+  );
+}
+
+function BackLink() {
+  return (
+    <Link
+      href="/"
+      className="rounded-lg border border-slate-300 px-3 py-2 text-sm font-medium text-slate-700 hover:bg-white"
+    >
+      Overview
+    </Link>
+  );
+}
+
+function EmptyState({ children }: { children: ReactNode }) {
+  return (
+    <p className="mt-4 rounded-xl border border-slate-200 bg-white px-4 py-6 text-sm text-slate-500">
+      {children}
+    </p>
+  );
+}
+
+function CourseMetric({
+  icon: Icon,
+  label,
+  value,
+}: {
+  icon: typeof BookOpen;
+  label: string;
+  value: number;
+}) {
+  return (
+    <div className="flex items-center gap-2">
+      <Icon size={15} className="text-slate-400" aria-hidden="true" />
+      <span>
+        {label}: <span className="font-semibold text-slate-700">{value}</span>
+      </span>
+    </div>
+  );
+}
+
+function CoursesLoading() {
+  return (
+    <main className="mx-auto max-w-6xl px-5 py-10" aria-busy="true">
+      <div className="h-5 w-48 animate-pulse rounded bg-slate-200" />
+      <div className="mt-8 grid gap-4 md:grid-cols-2">
+        <div className="h-52 animate-pulse rounded-xl bg-slate-100" />
+        <div className="h-52 animate-pulse rounded-xl bg-slate-100" />
+      </div>
+    </main>
+  );
+}

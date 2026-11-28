@@ -1,0 +1,489 @@
+import Link from "next/link";
+import { redirect } from "next/navigation";
+import { Suspense, type ReactNode } from "react";
+import {
+  CreateAssignmentForm,
+  GradeSubmissionForm,
+  PublishAssignmentButton,
+  StudentSubmissionForm,
+} from "@/app/assignments/forms";
+import { getCurrentUser } from "@/lib/current-user";
+import { prisma } from "@/lib/prisma";
+
+export default function AssignmentsPage() {
+  return (
+    <Suspense fallback={<AssignmentsLoading />}>
+      <AssignmentsContent />
+    </Suspense>
+  );
+}
+
+async function AssignmentsContent() {
+  const user = await getCurrentUser();
+
+  if (!user) {
+    redirect("/login");
+  }
+
+  const canManage =
+    user.permissions.includes("assignments.manage") ||
+    user.permissions.includes("assignments.manage.assigned");
+  const canSubmit = user.permissions.includes("assignments.submit.own");
+
+  if (canManage) {
+    return (
+      <StaffAssignments
+        userId={user.id}
+        manageAll={user.permissions.includes("assignments.manage")}
+      />
+    );
+  }
+
+  if (canSubmit) {
+    return <StudentAssignments userId={user.id} />;
+  }
+
+  return (
+    <main className="mx-auto max-w-xl px-5 py-20">
+      <h1 className="text-xl font-semibold">Assignments unavailable</h1>
+      <p className="mt-2 text-sm leading-6 text-slate-600">
+        Your account does not have assignment access. Ask an administrator if
+        you need this feature.
+      </p>
+      <Link href="/" className="mt-5 inline-flex text-sm font-semibold text-blue-800">
+        Return to overview
+      </Link>
+    </main>
+  );
+}
+
+async function StaffAssignments({
+  userId,
+  manageAll,
+}: {
+  userId: string;
+  manageAll: boolean;
+}) {
+  const offerings = await prisma.courseOffering.findMany({
+    where: {
+      course: { isActive: true },
+      academicClass: { isActive: true },
+      ...(manageAll ? {} : { staff: { some: { userId } } }),
+    },
+    select: {
+      id: true,
+      course: { select: { code: true, title: true } },
+      academicClass: { select: { code: true } },
+      academicYear: { select: { code: true } },
+      semester: { select: { name: true } },
+    },
+    orderBy: [
+      { academicYear: { startsAt: "desc" } },
+      { course: { code: "asc" } },
+    ],
+  });
+  const offeringIds = offerings.map(({ id }) => id);
+  const assignments = offeringIds.length
+    ? await prisma.assignment.findMany({
+        where: { courseOfferingId: { in: offeringIds } },
+        select: {
+          id: true,
+          title: true,
+          instructions: true,
+          maxScore: true,
+          publishedAt: true,
+          dueAt: true,
+          createdAt: true,
+          courseOffering: {
+            select: {
+              course: { select: { code: true, title: true } },
+              academicClass: { select: { code: true } },
+              academicYear: { select: { code: true } },
+              semester: { select: { name: true } },
+            },
+          },
+          submissions: {
+            where: { status: { in: ["SUBMITTED", "LATE", "GRADED", "RETURNED"] } },
+            select: {
+              id: true,
+              status: true,
+              content: true,
+              submittedAt: true,
+              student: {
+                select: {
+                  studentNumber: true,
+                  user: { select: { firstName: true, lastName: true } },
+                },
+              },
+              feedback: {
+                select: {
+                  score: true,
+                  comments: true,
+                  createdAt: true,
+                  grader: { select: { firstName: true, lastName: true } },
+                },
+                orderBy: { createdAt: "desc" },
+                take: 1,
+              },
+            },
+            orderBy: [{ submittedAt: "asc" }],
+            take: 200,
+          },
+        },
+        orderBy: [{ createdAt: "desc" }],
+        take: 50,
+      })
+    : [];
+
+  return (
+    <main className="mx-auto min-h-screen max-w-6xl px-5 py-8 text-slate-900 sm:px-8 sm:py-10">
+      <WorkspaceHeader subtitle="Assignment management" />
+      <div className="mt-7 grid gap-6">
+        <CreateAssignmentForm offerings={offerings} />
+        <section>
+          <div className="mb-4">
+            <h1 className="text-xl font-semibold">Assignments and submissions</h1>
+            <p className="mt-1 text-sm text-slate-500">
+              Drafts are visible only to staff. Published assignments are
+              visible to currently enrolled students. Text submissions and
+              grading feedback are recorded in the audit log.
+            </p>
+          </div>
+          {assignments.length ? (
+            <div className="space-y-5">
+              {assignments.map((assignment) => (
+                <article
+                  key={assignment.id}
+                  className="rounded-xl border border-slate-200 bg-white p-5 sm:p-6"
+                >
+                  <div className="flex flex-col justify-between gap-3 sm:flex-row sm:items-start">
+                    <div>
+                      <div className="flex flex-wrap items-center gap-2">
+                        <h2 className="font-semibold">{assignment.title}</h2>
+                        <StatusBadge
+                          status={assignment.publishedAt ? "Published" : "Draft"}
+                        />
+                      </div>
+                      <p className="mt-1 text-sm text-slate-600">
+                        {assignment.courseOffering.course.code} —{" "}
+                        {assignment.courseOffering.course.title}
+                      </p>
+                      <p className="mt-1 text-xs text-slate-500">
+                        {assignment.courseOffering.academicClass.code},{" "}
+                        {assignment.courseOffering.academicYear.code},{" "}
+                        {assignment.courseOffering.semester.name}
+                      </p>
+                      <p className="mt-2 text-xs text-slate-500">
+                        Maximum score: {assignment.maxScore}
+                        {assignment.dueAt
+                          ? ` · Due ${formatDate(assignment.dueAt)} (Ghana time, GMT)`
+                          : " · No due date"}
+                      </p>
+                    </div>
+                    {assignment.publishedAt ? (
+                      <p className="text-xs text-slate-500">
+                        {assignment.submissions.length} submission
+                        {assignment.submissions.length === 1 ? "" : "s"}
+                      </p>
+                    ) : null}
+                  </div>
+                  <div className="mt-4 whitespace-pre-wrap rounded-lg bg-slate-50 p-4 text-sm leading-6 text-slate-700">
+                    {assignment.instructions}
+                  </div>
+                  {!assignment.publishedAt ? (
+                    <PublishAssignmentButton assignmentId={assignment.id} />
+                  ) : null}
+                  {assignment.publishedAt ? (
+                    <div className="mt-5 border-t border-slate-100 pt-4">
+                      <h3 className="text-sm font-semibold">Student work</h3>
+                      {assignment.submissions.length ? (
+                        <div className="mt-3 space-y-4">
+                          {assignment.submissions.map((submission) => {
+                            const latestFeedback = submission.feedback[0];
+                            return (
+                              <div
+                                key={submission.id}
+                                className="rounded-lg border border-slate-200 p-4"
+                              >
+                                <div className="flex flex-wrap items-center justify-between gap-2">
+                                  <div>
+                                    <p className="text-sm font-semibold">
+                                      {submission.student.user.firstName}{" "}
+                                      {submission.student.user.lastName}
+                                    </p>
+                                    <p className="text-xs text-slate-500">
+                                      {submission.student.studentNumber}
+                                      {submission.submittedAt
+                                        ? ` · Submitted ${formatDate(submission.submittedAt)}`
+                                        : ""}
+                                    </p>
+                                  </div>
+                                  <StatusBadge status={submission.status} />
+                                </div>
+                                <div className="mt-3 whitespace-pre-wrap rounded bg-slate-50 p-3 text-sm leading-6 text-slate-700">
+                                  {submission.content || "No response content."}
+                                </div>
+                                <GradeSubmissionForm
+                                  submissionId={submission.id}
+                                  maxScore={assignment.maxScore}
+                                  score={latestFeedback?.score}
+                                  comments={latestFeedback?.comments}
+                                />
+                              </div>
+                            );
+                          })}
+                          {assignment.submissions.length >= 200 ? (
+                            <p className="text-xs text-slate-500">
+                              Showing the first 200 submissions.
+                            </p>
+                          ) : null}
+                        </div>
+                      ) : (
+                        <p className="mt-2 text-sm text-slate-500">
+                          No submissions have been received.
+                        </p>
+                      )}
+                    </div>
+                  ) : null}
+                </article>
+              ))}
+            </div>
+          ) : (
+            <EmptyState>
+              No assignments are available for your assigned course offerings.
+            </EmptyState>
+          )}
+        </section>
+      </div>
+    </main>
+  );
+}
+
+async function StudentAssignments({ userId }: { userId: string }) {
+  const now = new Date();
+  const student = await prisma.student.findFirst({
+    where: {
+      userId,
+      user: {
+        status: "ACTIVE",
+        userRoles: { some: { role: { name: "STUDENT" } } },
+      },
+    },
+    select: { id: true, studentNumber: true },
+  });
+
+  if (!student) {
+    return (
+      <main className="mx-auto min-h-screen max-w-4xl px-5 py-8 sm:px-8 sm:py-10">
+        <WorkspaceHeader subtitle="Student assignments" />
+        <EmptyState>
+          Your account does not have an active student profile. Contact your
+          administrator.
+        </EmptyState>
+      </main>
+    );
+  }
+
+  const enrollments = await prisma.classEnrollment.findMany({
+    where: { studentId: student.id, isActive: true },
+    select: { classId: true, academicYearId: true },
+  });
+  const activeClasses = enrollments.map(({ classId, academicYearId }) => ({
+    classId,
+    academicYearId,
+  }));
+  const assignments = activeClasses.length
+    ? await prisma.assignment.findMany({
+        where: {
+          publishedAt: { not: null },
+          courseOffering: { OR: activeClasses },
+        },
+        select: {
+          id: true,
+          title: true,
+          instructions: true,
+          maxScore: true,
+          publishedAt: true,
+          dueAt: true,
+          courseOffering: {
+            select: {
+              classId: true,
+              academicYearId: true,
+              course: { select: { code: true, title: true } },
+              academicClass: { select: { code: true } },
+              academicYear: { select: { code: true } },
+            },
+          },
+          submissions: {
+            where: { studentId: student.id },
+            select: {
+              status: true,
+              content: true,
+              submittedAt: true,
+              feedback: {
+                select: {
+                  score: true,
+                  comments: true,
+                  createdAt: true,
+                  grader: { select: { firstName: true, lastName: true } },
+                },
+                orderBy: { createdAt: "desc" },
+                take: 1,
+              },
+            },
+            take: 1,
+          },
+        },
+        orderBy: [{ dueAt: "asc" }, { publishedAt: "desc" }],
+        take: 100,
+      })
+    : [];
+
+  return (
+    <main className="mx-auto min-h-screen max-w-4xl px-5 py-8 text-slate-900 sm:px-8 sm:py-10">
+      <WorkspaceHeader subtitle={`Assignments · ${student.studentNumber}`} />
+      <section className="mt-7">
+        <div className="mb-4">
+          <h1 className="text-xl font-semibold">Your assignments</h1>
+          <p className="mt-1 text-sm text-slate-500">
+            Only assignments for your active class and academic-year
+            enrolments are shown. Late submissions are accepted and marked
+            accordingly.
+          </p>
+        </div>
+        {assignments.length ? (
+          <div className="space-y-4">
+            {assignments.map((assignment) => {
+              const submission = assignment.submissions[0];
+              const feedback = submission?.feedback[0];
+              const isPastDue =
+                assignment.dueAt !== null && assignment.dueAt < now;
+              return (
+                <article
+                  key={assignment.id}
+                  className="rounded-xl border border-slate-200 bg-white p-5 sm:p-6"
+                >
+                  <div className="flex flex-wrap items-start justify-between gap-3">
+                    <div>
+                      <h2 className="font-semibold">{assignment.title}</h2>
+                      <p className="mt-1 text-sm text-slate-600">
+                        {assignment.courseOffering.course.code} —{" "}
+                        {assignment.courseOffering.course.title}
+                      </p>
+                      <p className="mt-1 text-xs text-slate-500">
+                        {assignment.courseOffering.academicClass.code},{" "}
+                        {assignment.courseOffering.academicYear.code} ·
+                        {" "}Maximum score: {assignment.maxScore}
+                      </p>
+                      <p className="mt-2 text-xs text-slate-500">
+                        {assignment.dueAt
+                          ? `Due ${formatDate(assignment.dueAt)} (Ghana time, GMT)`
+                          : "No due date"}
+                      </p>
+                    </div>
+                    {submission ? (
+                      <StatusBadge status={submission.status} />
+                    ) : isPastDue ? (
+                      <StatusBadge status="Past due" />
+                    ) : (
+                      <StatusBadge status="Not started" />
+                    )}
+                  </div>
+                  <div className="mt-4 whitespace-pre-wrap rounded-lg bg-slate-50 p-4 text-sm leading-6 text-slate-700">
+                    {assignment.instructions}
+                  </div>
+                  {feedback ? (
+                    <div className="mt-4 rounded-lg border border-blue-100 bg-blue-50 p-4">
+                      <p className="text-sm font-semibold text-blue-950">
+                        Latest feedback
+                        {feedback.score !== null
+                          ? ` · ${feedback.score} / ${assignment.maxScore}`
+                          : ""}
+                      </p>
+                      {feedback.comments ? (
+                        <p className="mt-1 whitespace-pre-wrap text-sm leading-6 text-blue-900">
+                          {feedback.comments}
+                        </p>
+                      ) : null}
+                    </div>
+                  ) : null}
+                  <StudentSubmissionForm
+                    assignmentId={assignment.id}
+                    status={submission?.status}
+                    content={submission?.content}
+                  />
+                </article>
+              );
+            })}
+          </div>
+        ) : (
+          <EmptyState>
+            There are no published assignments for your active enrolments.
+          </EmptyState>
+        )}
+      </section>
+    </main>
+  );
+}
+
+function WorkspaceHeader({ subtitle }: { subtitle: string }) {
+  return (
+    <header className="flex items-center justify-between">
+      <div>
+        <Link href="/" className="text-xs font-semibold tracking-wide text-[#174a7e]">
+          EIST CLASSROOM
+        </Link>
+        <p className="mt-1 text-sm text-slate-600">{subtitle}</p>
+      </div>
+      <Link
+        href="/"
+        className="rounded-lg border border-slate-300 px-3 py-2 text-sm font-medium text-slate-700 hover:bg-white"
+      >
+        Overview
+      </Link>
+    </header>
+  );
+}
+
+function StatusBadge({ status }: { status: string }) {
+  const color =
+    status === "GRADED" || status === "Published" || status === "SUBMITTED"
+      ? "bg-emerald-50 text-emerald-800"
+      : status === "LATE" || status === "Past due"
+        ? "bg-amber-50 text-amber-800"
+        : status === "Draft" || status === "DRAFT" || status === "RETURNED"
+          ? "bg-slate-100 text-slate-600"
+          : "bg-blue-50 text-blue-800";
+
+  return (
+    <span className={`rounded-full px-2.5 py-1 text-xs font-medium ${color}`}>
+      {status.replaceAll("_", " ")}
+    </span>
+  );
+}
+
+function EmptyState({ children }: { children: ReactNode }) {
+  return (
+    <p className="mt-3 rounded-xl border border-slate-200 bg-white px-4 py-5 text-sm text-slate-500">
+      {children}
+    </p>
+  );
+}
+
+function AssignmentsLoading() {
+  return (
+    <main className="mx-auto max-w-4xl px-5 py-10" aria-busy="true">
+      <div className="h-5 w-48 animate-pulse rounded bg-slate-200" />
+      <div className="mt-8 h-48 animate-pulse rounded-xl bg-slate-100" />
+      <span className="sr-only">Loading assignments</span>
+    </main>
+  );
+}
+
+function formatDate(date: Date) {
+  return new Intl.DateTimeFormat("en-GH", {
+    dateStyle: "medium",
+    timeStyle: "short",
+    timeZone: "Africa/Accra",
+  }).format(date);
+}

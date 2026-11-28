@@ -1,36 +1,131 @@
-This is a [Next.js](https://nextjs.org) project bootstrapped with [`create-next-app`](https://nextjs.org/docs/app/api-reference/cli/create-next-app).
+# EIST CLASSROOM
 
-## Getting Started
+A digital classroom and learning platform for the Department of Educational
+Innovations in Science and Technology (EIST), KNUST, based on the supplied
+product specification.
 
-First, run the development server:
+## Local setup
 
-```bash
-npm run dev
-# or
-yarn dev
-# or
-pnpm dev
-# or
-bun dev
-```
+1. Install dependencies with `npm install`.
+2. Copy `.env.example` to `.env` and set `DATABASE_URL`.
+3. Generate an authentication secret with `openssl rand -base64 32` and set
+   it as `BETTER_AUTH_SECRET`.
+4. Keep `BETTER_AUTH_URL=http://localhost:3000` for local development.
+5. Apply migrations with `npx prisma migrate dev`.
+6. Generate the Prisma client with `npx prisma generate`.
+7. Seed roles and permissions with `npm run db:seed`.
+8. Start the app with `npm run dev`.
 
-Open [http://localhost:3000](http://localhost:3000) with your browser to see the result.
+The sign-in page is at `/login`. Public self-registration is disabled. To
+provision the initial administrator, set `BOOTSTRAP_ADMIN_EMAIL`,
+`BOOTSTRAP_ADMIN_PASSWORD` (12-128 characters), `BOOTSTRAP_ADMIN_FIRST_NAME`,
+and `BOOTSTRAP_ADMIN_LAST_NAME` in the environment, then run
+`npm run auth:bootstrap-admin`. The command refuses to overwrite an existing
+account and does not print the supplied password. To reset the password for an
+existing active administrator, set `RESET_ADMIN_EMAIL` and
+`RESET_ADMIN_PASSWORD` (12-128 characters), then run
+`npm run auth:reset-admin-password`. This command revokes existing sessions,
+records an audit event, and never prints the supplied password. Use a secure
+shell and clear the environment variables when finished.
+After signing in, administrators can provision student, lecturer, and teaching
+assistant accounts at `/admin/users`. Verify the person's identity and email
+address out of band first: provisioning marks the account email as verified
+because email delivery is not configured. A cryptographically random temporary
+password is displayed once, must be delivered securely out of band, and is
+required to be changed at first sign-in. Never store or send it over an
+unapproved channel. Administrators can suspend or reactivate non-administrator
+accounts from the same page; suspending revokes active sessions. Administrator
+accounts and the signed-in operator are protected from status changes there.
 
-You can start editing the page by modifying `app/page.tsx`. The page auto-updates as you edit the file.
+## Production setup
 
-This project uses [`next/font`](https://nextjs.org/docs/app/building-your-application/optimizing/fonts) to automatically optimize and load [Geist](https://vercel.com/font), a new font family for Vercel.
+- Set `BETTER_AUTH_URL` to the canonical HTTPS origin and configure a unique
+  `BETTER_AUTH_SECRET` of at least 32 bytes through the hosting provider's
+  secret manager.
+- Apply reviewed migrations with `npx prisma migrate deploy`; do not use
+  `migrate dev` against production.
+- Provision administrator accounts through a controlled operator workflow and
+  verify the identity and email address of users created in account
+  provisioning before issuing credentials.
+- Configure and verify institutional email delivery before enabling password
+  resets or account verification; those requests currently fail explicitly
+  rather than reporting false success.
+- Configure trusted proxy/IP headers for the selected hosting provider and
+  review rate limits, database access, backups, retention, and incident response
+  before launch.
+- Do not enable facial recognition without the institutional approvals and
+  privacy safeguards required by the product specification.
 
-## Learn More
+The current release slice provides login, sign-out, database-backed sessions
+and rate limits, active-account checks, permission lookup/guards, the
+authenticated application shell, administrator-only account provisioning for
+students and staff with forced first-login password changes, and an
+administrator-only academic setup
+workflow for programmes, academic years, semesters, classes, course catalogue
+records, course offerings, student enrolment, and lecturer/teaching-assistant
+assignments. The course workspace shows students their active enrolled course
+offerings and staff their assigned offerings, with individual offering pages
+showing course details, the teaching team, scoped assignments, quizzes,
+materials, announcements, and attendance. The academic calendar aggregates recurring class meetings, attendance sessions,
+published assignment deadlines, quiz availability, and announcements within
+the user's active enrolment or assigned-course scope, and provides upcoming
+7-, 30-, and 60-day views plus a matching private iCalendar download for import
+into calendar applications. Administrators can schedule
+recurring weekly course meetings within an offering's semester and detect
+overlaps for the class, assigned teaching staff, and room. Students and assigned
+staff see their current-semester meetings in the weekly timetable. Meeting
+times use Ghana time (GMT). The schema migration
+`20261128010000_course_meeting_slots` must be applied before using this feature:
+use `npx prisma migrate dev` locally and `npx prisma migrate deploy` in
+production. Run `npm test` for weekly schedule recurrence regression tests. The
+attendance workflow provides staff session creation, QR-code
+rotation and revocation, reason-required manual attendance
+corrections, and student check-in by camera or manual token entry. QR tokens are
+stored as SHA-256 hashes and check-in is restricted to the session window and
+active class/year enrolment. Staff permissions are scoped to assigned course
+offerings unless the account has the global attendance-management permission.
+Attendance times are entered and displayed as Ghana time (GMT); QR check-in
+records `PRESENT` because the lateness threshold is not defined by the product
+specification. The assignment workflow supports staff drafts and publishing,
+student text submissions, late-submission status, grading, feedback, and audit
+logging; access is scoped to the student's active class/year enrolment or the
+staff member's assigned course offering. File uploads are intentionally
+unavailable until secure file storage and file validation are configured.
+The learning-material workflow supports publishing HTTPS links to assigned
+course offerings and displaying them to actively enrolled students and
+assigned staff. Uploads remain disabled until secure storage is configured.
+The quiz workflow supports staff-authored sequential multiple-choice,
+multiple-select, and true/false questions; timed student attempts; server-side
+scoring; optional question randomisation; and role-scoped attempt results.
+Question answer keys are stored in server-side attempt snapshots and are not
+sent to students during an attempt. Quiz attempts can be resumed and are
+restricted to active class/year enrolments. Staff can import up to 30 quiz
+questions from selectable-text or scanned PDFs using browser-side text
+extraction and English OCR. Import expects numbered questions, A–H options,
+and inline answer markers; staff must review and verify extracted content
+before saving. PDF files are processed in the browser and are not uploaded;
+OCR downloads its worker and English language model from public CDNs. Reports
+provide institution-wide or assigned-course activity summaries for authorized
+staff, and personal attendance marks, assignment statuses, and quiz results
+for students. Unmarked attendance sessions are not inferred as absences.
+Reports can be exported as role-scoped CSV files; exports are private,
+non-cacheable, bounded, and protect spreadsheet applications from formula
+injection. Staff can also export an authorized session register, including
+enrolled students with no recorded check-in; students can export only their own
+attendance records. Announcements
+can be drafted
+by authorized staff, published to an assigned course offering or (for global
+managers) all active students, and surfaced in the in-app feed with database
+notifications. Users can review their own notification inbox, view an unread
+count, and mark individual or all notifications as read. Email and push
+delivery are not configured.
+Users can update their own name and optional phone number at `/settings`, and
+change their password after verifying the current password; password changes
+revoke other sessions. Email addresses and academic identity are not
+self-editable.
 
-To learn more about Next.js, take a look at the following resources:
-
-- [Next.js Documentation](https://nextjs.org/docs) - learn about Next.js features and API.
-- [Learn Next.js](https://nextjs.org/learn) - an interactive Next.js tutorial.
-
-You can check out [the Next.js GitHub repository](https://github.com/vercel/next.js) - your feedback and contributions are welcome!
-
-## Deploy on Vercel
-
-The easiest way to deploy your Next.js app is to use the [Vercel Platform](https://vercel.com/new?utm_medium=default-template&filter=next.js&utm_source=create-next-app&utm_campaign=create-next-app-readme) from the creators of Next.js.
-
-Check out our [Next.js deployment documentation](https://nextjs.org/docs/app/building-your-application/deploying) for more details.
+Existing `User.passwordHash` values are not automatically converted to
+Better Auth credential accounts because their hash format has not been
+confirmed. Verify and migrate any existing accounts before launch; otherwise,
+provision new accounts with the bootstrap workflow and handle legacy accounts
+through a verified credential reset process.
