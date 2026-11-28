@@ -3,6 +3,7 @@ import Link from "next/link";
 import { redirect } from "next/navigation";
 import { Suspense } from "react";
 import {
+  BulkProvisionStudentsForm,
   ProvisionUserForm,
   UserStatusForm,
 } from "@/app/admin/users/forms";
@@ -91,6 +92,10 @@ async function UserManagementContent() {
 
         <div className="mt-7">
           <ProvisionUserForm programmes={programmes} />
+        </div>
+
+        <div className="mt-7">
+          <BulkProvisionStudentsForm programmes={programmes} />
         </div>
 
         <section className="mt-8">

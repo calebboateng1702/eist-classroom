@@ -6,6 +6,7 @@ import { revalidatePath } from "next/cache";
 import { z } from "zod";
 import { getCurrentUser } from "@/lib/current-user";
 import { prisma } from "@/lib/prisma";
+import { checkRateLimit, rateLimitMessage } from "@/lib/rate-limit";
 
 export type QuizActionState = {
   error?: string;
@@ -376,6 +377,13 @@ export async function startQuiz(
     if (!user.permissions.includes("quizzes.take.own")) {
       throw new QuizActionError("You do not have permission to take quizzes.");
     }
+    const startLimit = await checkRateLimit("quiz-start", user.id, {
+      limit: 10,
+      windowSeconds: 60,
+    });
+    if (!startLimit.allowed) {
+      throw new QuizActionError(rateLimitMessage(startLimit.retryAfterSeconds));
+    }
 
     const student = await prisma.student.findFirst({
       where: {
@@ -657,6 +665,13 @@ export async function submitQuizAnswer(
     }
     if (!user.permissions.includes("quizzes.take.own")) {
       throw new QuizActionError("You do not have permission to submit quiz answers.");
+    }
+    const answerLimit = await checkRateLimit("quiz-answer", user.id, {
+      limit: 60,
+      windowSeconds: 60,
+    });
+    if (!answerLimit.allowed) {
+      throw new QuizActionError(rateLimitMessage(answerLimit.retryAfterSeconds));
     }
 
     const outcome = await prisma.$transaction(

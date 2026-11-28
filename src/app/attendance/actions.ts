@@ -6,6 +6,7 @@ import { revalidatePath } from "next/cache";
 import { z } from "zod";
 import { getCurrentUser } from "@/lib/current-user";
 import { prisma } from "@/lib/prisma";
+import { checkRateLimit, rateLimitMessage } from "@/lib/rate-limit";
 
 export type AttendanceActionState = {
   error?: string;
@@ -553,6 +554,14 @@ export async function submitQrAttendance(tokenValue: string): Promise<Attendance
 
     if (!user.permissions.includes("attendance.view.own")) {
       return { error: "Only students can check in using a student QR code." };
+    }
+
+    const limit = await checkRateLimit("qr-check-in", user.id, {
+      limit: 10,
+      windowSeconds: 60,
+    });
+    if (!limit.allowed) {
+      return { error: rateLimitMessage(limit.retryAfterSeconds) };
     }
 
     const student = await prisma.student.findFirst({

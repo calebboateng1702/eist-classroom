@@ -72,17 +72,18 @@ export const auth = betterAuth({
     },
   },
   rateLimit: {
-  enabled: true,
-  storage: "memory",
-  window: 60,
-  max: 100,
-  customRules: {
-    "/sign-in/email": {
-      window: 60,
-      max: 5,
+    enabled: true,
+    // "memory" is per-instance, so it does not hold on serverless hosting.
+    storage: "database",
+    window: 60,
+    max: 100,
+    customRules: {
+      "/sign-in/email": {
+        window: 60,
+        max: 5,
+      },
     },
   },
-},
   advanced: {
     database: {
       generateId: "uuid",

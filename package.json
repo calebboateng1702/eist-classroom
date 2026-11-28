@@ -7,7 +7,8 @@
     "build": "next build",
     "start": "next start",
     "lint": "eslint",
-    "test": "tsx --test src/lib/calendar-schedule.test.ts src/lib/quiz-pdf-import.test.ts",
+    "test": "tsx --test src/lib/calendar-schedule.test.ts src/lib/quiz-pdf-import.test.ts src/lib/rate-limit-window.test.ts src/lib/bulk-student-import.test.ts",
+    "typecheck": "tsc --noEmit",
     "db:seed": "tsx prisma/seed.ts",
     "auth:bootstrap-admin": "tsx prisma/bootstrap-admin.ts",
     "auth:reset-admin-password": "tsx prisma/reset-admin-password.ts"

@@ -5,6 +5,7 @@ import {
   provisionUser,
   updateUserStatus,
 } from "@/app/admin/users/actions";
+import { bulkProvisionStudents } from "@/app/admin/users/bulk-actions";
 import { changePassword } from "@/app/admin/users/password-actions";
 
 type ProgrammeOption = { id: string; code: string; name: string };
@@ -94,6 +95,122 @@ export function ProvisionUserForm({
           className="w-fit rounded-lg bg-[#174a7e] px-4 py-2.5 text-sm font-semibold text-white hover:bg-[#103b68] disabled:cursor-wait disabled:opacity-60 sm:col-span-2"
         >
           {isPending ? "Creating account..." : "Create account"}
+        </button>
+      </form>
+    </section>
+  );
+}
+
+// Spreadsheet apps run cells that start with these characters as formulas.
+function csvCell(value: string) {
+  const safe = /^[=+\-@\t\r]/.test(value) ? `'${value}` : value;
+  return `"${safe.replace(/"/g, '""')}"`;
+}
+
+function downloadCsv(filename: string, rows: string[][]) {
+  const body = rows.map((row) => row.map(csvCell).join(",")).join("\r\n");
+  const url = URL.createObjectURL(new Blob([body], { type: "text/csv;charset=utf-8" }));
+  const link = document.createElement("a");
+  link.href = url;
+  link.download = filename;
+  link.click();
+  URL.revokeObjectURL(url);
+}
+
+export function BulkProvisionStudentsForm({
+  programmes,
+}: {
+  programmes: ProgrammeOption[];
+}) {
+  const [state, formAction, isPending] = useActionState(bulkProvisionStudents, {});
+  return (
+    <section className="rounded-xl border border-slate-200 bg-white p-5 sm:p-6">
+      <h2 className="font-semibold">Import students from a CSV file</h2>
+      <p className="mt-1 text-sm leading-5 text-slate-500">
+        Create up to 100 student accounts at once. The file needs the columns email, firstName,
+        lastName and studentNumber. If any row has a problem, nothing is imported. Verify each
+        email address out of band first, as with single accounts.
+      </p>
+      <button
+        type="button"
+        onClick={() =>
+          downloadCsv("student-import-template.csv", [
+            ["email", "firstName", "lastName", "studentNumber"],
+            ["ama.mensah@example.com", "Ama", "Mensah", "1234567"],
+          ])
+        }
+        className="mt-3 text-sm font-semibold text-blue-800 hover:underline"
+      >
+        Download template
+      </button>
+      <form action={formAction} className="mt-4 grid gap-4 sm:grid-cols-2">
+        <label className="text-sm font-medium text-slate-700">
+          CSV file
+          <input
+            name="file"
+            type="file"
+            accept=".csv,text/csv"
+            required
+            className={fieldClassName}
+          />
+        </label>
+        <label className="text-sm font-medium text-slate-700">
+          Programme (applies to every student in the file)
+          <select name="programmeId" required defaultValue="" className={fieldClassName}>
+            <option value="">Select a programme</option>
+            {programmes.map((programme) => (
+              <option key={programme.id} value={programme.id}>
+                {programme.code} — {programme.name}
+              </option>
+            ))}
+          </select>
+        </label>
+        {state.error ? (
+          <div role="alert" className="rounded-lg bg-red-50 px-3 py-2 text-sm text-red-700 sm:col-span-2">
+            <p>{state.error}</p>
+            {state.errors?.length ? (
+              <ul className="mt-2 list-disc space-y-0.5 pl-5">
+                {state.errors.map((message) => (
+                  <li key={message}>{message}</li>
+                ))}
+              </ul>
+            ) : null}
+          </div>
+        ) : null}
+        {state.success && state.credentials ? (
+          <div role="status" className="rounded-lg bg-emerald-50 px-3 py-3 text-sm text-emerald-900 sm:col-span-2">
+            <p>{state.success}</p>
+            <button
+              type="button"
+              onClick={() => {
+                const credentials = state.credentials ?? [];
+                downloadCsv("student-credentials.csv", [
+                  ["email", "firstName", "lastName", "studentNumber", "temporaryPassword"],
+                  ...credentials.map((row) => [
+                    row.email,
+                    row.firstName,
+                    row.lastName,
+                    row.studentNumber,
+                    row.temporaryPassword,
+                  ]),
+                ]);
+              }}
+              className="mt-3 rounded-lg bg-emerald-700 px-3 py-2 font-semibold text-white hover:bg-emerald-800"
+            >
+              Download credentials CSV
+            </button>
+            <p className="mt-2 text-xs">
+              Deliver each password securely, then delete the file. Students must change their
+              password at first sign-in.
+            </p>
+          </div>
+        ) : null}
+        <button
+          type="submit"
+          disabled={isPending}
+          className="w-fit rounded-lg bg-[#174a7e] px-4 py-2.5 text-sm font-semibold text-white hover:bg-[#103b68] disabled:cursor-wait disabled:opacity-60 sm:col-span-2"
+        >
+          {isPending ? "Importing students..." : "Import students"}
         </button>
       </form>
     </section>
