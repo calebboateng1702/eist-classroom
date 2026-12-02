@@ -20,7 +20,7 @@ async function ChangePasswordContent() {
     redirect("/");
   }
   return (
-    <main className="flex min-h-screen items-center justify-center bg-[#f5f7fa] px-5 py-10">
+    <main className="flex min-h-screen items-center justify-center bg-[#f8faf7] px-5 py-10">
       <section className="w-full max-w-md rounded-2xl border border-slate-200 bg-white p-6 shadow-sm sm:p-8">
         <p className="text-xs font-semibold uppercase tracking-wide text-blue-800">
           Account security
@@ -38,7 +38,7 @@ async function ChangePasswordContent() {
 
 function PasswordPageLoading() {
   return (
-    <main className="flex min-h-screen items-center justify-center bg-[#f5f7fa] px-5">
+    <main className="flex min-h-screen items-center justify-center bg-[#f8faf7] px-5">
       <p className="text-sm text-slate-500">Loading account security...</p>
     </main>
   );

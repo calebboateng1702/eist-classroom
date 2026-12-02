@@ -6,11 +6,16 @@ import {
   FileText,
   LayoutDashboard,
   Megaphone,
+  MessagesSquare,
+  Presentation,
+  MessageSquareText,
   Settings2,
+  Sparkles,
   Users,
 } from "lucide-react";
 import Link from "next/link";
 import { getCurrentUser } from "@/lib/current-user";
+import { prisma } from "@/lib/prisma";
 
 type WorkspaceLink = {
   href: string;
@@ -25,6 +30,12 @@ const workspaceLinks: WorkspaceLink[] = [
     label: "Courses",
     permissions: ["courses.manage", "courses.view.assigned", "courses.view.enrolled"],
     icon: BookOpen,
+  },
+  {
+    href: "/assistant",
+    label: "AI Tutor",
+    permissions: ["courses.manage", "courses.view.assigned", "courses.view.enrolled"],
+    icon: Sparkles,
   },
   {
     href: "/assignments",
@@ -48,6 +59,20 @@ const workspaceLinks: WorkspaceLink[] = [
       "quizzes.results.all",
     ],
     icon: ClipboardCheck,
+  },
+  {
+    href: "/presentations",
+    label: "Presentations",
+    permissions: [
+      "presentations.manage",
+      "presentations.manage.assigned",
+      "presentations.view.assigned",
+      "presentations.view.enrolled",
+      "presentations.submit.own",
+      "presentations.grade.assigned",
+      "presentations.results.own",
+    ],
+    icon: Presentation,
   },
   {
     href: "/attendance",
@@ -84,6 +109,13 @@ const workspaceLinks: WorkspaceLink[] = [
       "announcements.view.targeted",
       "reports.view.all",
       "reports.view.assigned",
+      "presentations.manage",
+      "presentations.manage.assigned",
+      "presentations.view.assigned",
+      "presentations.view.enrolled",
+      "presentations.submit.own",
+      "presentations.grade.assigned",
+      "presentations.results.own",
     ],
     icon: CalendarDays,
   },
@@ -129,6 +161,24 @@ const workspaceLinks: WorkspaceLink[] = [
     icon: ClipboardCheck,
   },
   {
+    href: "/analytics",
+    label: "Analytics",
+    permissions: ["analytics.view.all", "analytics.view.assigned", "analytics.view.own"],
+    icon: ClipboardCheck,
+  },
+  {
+    href: "/feedback",
+    label: "Feedback",
+    permissions: [
+      "feedback.manage",
+      "feedback.manage.assigned",
+      "feedback.submit.own",
+      "feedback.view.assigned",
+      "feedback.view.own",
+    ],
+    icon: MessageSquareText,
+  },
+  {
     href: "/notifications",
     label: "Notifications",
     permissions: [],
@@ -157,6 +207,14 @@ const workspaceLinks: WorkspaceLink[] = [
 export async function WorkspaceHeader({ subtitle }: { subtitle: string }) {
   const user = await getCurrentUser();
   const permissions = new Set(user?.permissions ?? []);
+  const canViewForum = [
+    "courses.manage",
+    "courses.view.assigned",
+    "courses.view.enrolled",
+  ].some((permission) => permissions.has(permission));
+  const unreadNotificationCount = user
+    ? await prisma.notification.count({ where: { userId: user.id, readAt: null } })
+    : 0;
   const visibleLinks = workspaceLinks.filter((item) =>
     item.permissions.length === 0 ||
     item.permissions.some((permission) => permissions.has(permission)),
@@ -168,7 +226,7 @@ export async function WorkspaceHeader({ subtitle }: { subtitle: string }) {
         <div className="min-w-0">
           <Link
             href="/"
-            className="inline-flex items-center gap-1.5 text-[11px] font-bold tracking-[0.14em] text-[#174a7e]"
+            className="inline-flex items-center gap-1.5 text-[11px] font-bold tracking-[0.14em] text-[#006b3f]"
           >
             <LayoutDashboard size={14} aria-hidden="true" />
             EIST CLASSROOM
@@ -177,12 +235,23 @@ export async function WorkspaceHeader({ subtitle }: { subtitle: string }) {
             {subtitle}
           </p>
         </div>
-        <Link
-          href="/"
-          className="shrink-0 rounded-xl border border-slate-200 bg-white px-3.5 py-2 text-sm font-semibold text-slate-700 transition hover:border-blue-200 hover:bg-blue-50 hover:text-[#174a7e]"
-        >
-          Overview
-        </Link>
+        <div className="flex shrink-0 items-center gap-2">
+          {canViewForum ? (
+            <Link
+              href="/forum"
+              className="inline-flex items-center gap-2 rounded-xl bg-[#006b3f] px-3.5 py-2 text-sm font-semibold text-white shadow-sm transition hover:bg-[#005531] focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#006b3f]"
+            >
+              <MessagesSquare size={16} aria-hidden="true" />
+              Forum
+            </Link>
+          ) : null}
+          <Link
+            href="/"
+            className="shrink-0 rounded-xl border border-slate-200 bg-white px-3.5 py-2 text-sm font-semibold text-slate-700 transition hover:border-blue-200 hover:bg-blue-50 hover:text-[#006b3f]"
+          >
+            Overview
+          </Link>
+        </div>
       </div>
       {visibleLinks.length ? (
         <nav
@@ -193,10 +262,18 @@ export async function WorkspaceHeader({ subtitle }: { subtitle: string }) {
             <Link
               key={href}
               href={href}
-              className="inline-flex shrink-0 items-center gap-2 rounded-xl px-3 py-2 text-xs font-semibold text-slate-600 transition hover:bg-blue-50 hover:text-[#174a7e]"
+              className="inline-flex shrink-0 items-center gap-2 rounded-xl px-3 py-2 text-xs font-semibold text-slate-600 transition hover:bg-blue-50 hover:text-[#006b3f]"
             >
               <Icon size={15} aria-hidden="true" />
               {label}
+              {href === "/notifications" && unreadNotificationCount > 0 ? (
+                <span
+                  aria-label={`${unreadNotificationCount} unread notifications`}
+                  className="inline-flex min-w-4 items-center justify-center rounded-full bg-red-100 px-1.5 py-0.5 text-[10px] font-bold text-red-800"
+                >
+                  {unreadNotificationCount > 99 ? "99+" : unreadNotificationCount}
+                </span>
+              ) : null}
             </Link>
           ))}
         </nav>

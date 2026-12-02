@@ -2,13 +2,16 @@
 
 import { useActionState, useEffect, useRef, useState } from "react";
 import { useRouter } from "next/navigation";
-import { FileUp, LoaderCircle } from "lucide-react";
+import { FileUp, LoaderCircle, Sparkles } from "lucide-react";
 import {
   createQuiz,
+  generateQuizQuestions,
+  gradeShortAnswer,
   publishQuiz,
   startQuiz,
   submitQuizAnswer,
   type QuizActionState,
+  type QuizQuestionDraft,
 } from "@/app/quizzes/actions";
 import {
   parseQuizQuestionsFromText,
@@ -25,13 +28,20 @@ type OfferingOption = {
   academicYear: { code: string };
   semester: { name: string };
 };
+type MaterialOption = {
+  id: string;
+  title: string;
+  fileName: string | null;
+  courseOfferingId: string;
+};
 
 type DraftOption = { text: string; isCorrect: boolean };
 type DraftQuestion = {
   prompt: string;
-  type: "MULTIPLE_CHOICE" | "TRUE_FALSE" | "MULTIPLE_SELECT";
+  type: "MULTIPLE_CHOICE" | "TRUE_FALSE" | "MULTIPLE_SELECT" | "SHORT_ANSWER";
   points: number;
   timeLimitSeconds: number;
+  answerGuide: string;
   options: DraftOption[];
 };
 
@@ -41,6 +51,7 @@ function newQuestion(): DraftQuestion {
     type: "MULTIPLE_CHOICE",
     points: 1,
     timeLimitSeconds: 60,
+    answerGuide: "",
     options: [
       { text: "", isCorrect: false },
       { text: "", isCorrect: false },
@@ -203,7 +214,7 @@ function QuizPdfImport({
   return (
     <section className="rounded-xl border border-blue-100 bg-blue-50/60 p-4 sm:p-5">
       <div className="flex items-start gap-3">
-        <span className="flex size-10 shrink-0 items-center justify-center rounded-lg bg-white text-[#174a7e] shadow-sm">
+        <span className="flex size-10 shrink-0 items-center justify-center rounded-lg bg-white text-[#006b3f] shadow-sm">
           <FileUp size={19} aria-hidden="true" />
         </span>
         <div className="min-w-0 flex-1">
@@ -228,10 +239,10 @@ function QuizPdfImport({
                 const file = event.target.files?.[0];
                 if (file) void importPdf(file);
               }}
-              className="block w-full max-w-sm text-xs text-slate-600 file:mr-3 file:rounded-lg file:border-0 file:bg-[#174a7e] file:px-3 file:py-2 file:text-xs file:font-semibold file:text-white hover:file:bg-[#103b68] disabled:opacity-60"
+              className="block w-full max-w-sm text-xs text-slate-600 file:mr-3 file:rounded-lg file:border-0 file:bg-[#006b3f] file:px-3 file:py-2 file:text-xs file:font-semibold file:text-white hover:file:bg-[#005531] disabled:opacity-60"
             />
             {isProcessing ? (
-              <span className="inline-flex items-center gap-2 text-xs font-medium text-[#174a7e]" aria-live="polite">
+              <span className="inline-flex items-center gap-2 text-xs font-medium text-[#006b3f]" aria-live="polite">
                 <LoaderCircle size={15} className="animate-spin" aria-hidden="true" />
                 {status}
               </span>
@@ -255,28 +266,47 @@ function QuizPdfImport({
 
 export function CreateQuizForm({
   offerings,
+  materials,
 }: {
   offerings: OfferingOption[];
+  materials: MaterialOption[];
 }) {
   const [state, formAction, isPending] = useActionState(createQuiz, {});
   const [questions, setQuestions] = useState<DraftQuestion[]>([newQuestion()]);
   const questionsRef = useRef(questions);
+  const [selectedOfferingId, setSelectedOfferingId] = useState("");
+  const [topic, setTopic] = useState("");
+  const [sourceText, setSourceText] = useState("");
+  const [materialId, setMaterialId] = useState("");
+  const [questionCount, setQuestionCount] = useState(5);
+  const [difficulty, setDifficulty] = useState("intermediate");
+  const [includeTheory, setIncludeTheory] = useState(true);
+  const [isGenerating, setIsGenerating] = useState(false);
+  const [generationError, setGenerationError] = useState("");
+  const [generationStatus, setGenerationStatus] = useState("");
+  const [hasAiGeneratedQuestions, setHasAiGeneratedQuestions] = useState(false);
+  const [reviewedAiQuestions, setReviewedAiQuestions] = useState(false);
 
   useEffect(() => {
     questionsRef.current = questions;
   }, [questions]);
 
   function addImportedQuestions(imported: ImportedQuizQuestion[]) {
+    return addQuestions(imported.map((item) => ({ ...item, answerGuide: "" })));
+  }
+
+  function addQuestions(additionsFromSource: DraftQuestion[]) {
     const currentQuestions = questionsRef.current;
     const hasOnlyEmptyQuestion =
       currentQuestions.length === 1 &&
       !currentQuestions[0].prompt.trim() &&
       currentQuestions[0].options.every((option) => !option.text.trim());
     const existing = hasOnlyEmptyQuestion ? [] : currentQuestions;
-    const additions = imported.slice(0, Math.max(0, 30 - existing.length));
+    const additions = additionsFromSource.slice(0, Math.max(0, 30 - existing.length));
     const nextQuestions = [...existing, ...additions];
     questionsRef.current = nextQuestions;
     setQuestions(nextQuestions);
+    if (hasAiGeneratedQuestions) setReviewedAiQuestions(false);
     return additions.length;
   }
 
@@ -284,11 +314,53 @@ export function CreateQuizForm({
     index: number,
     update: (question: DraftQuestion) => DraftQuestion,
   ) {
+    if (hasAiGeneratedQuestions) setReviewedAiQuestions(false);
     setQuestions((current) =>
       current.map((question, currentIndex) =>
         currentIndex === index ? update(question) : question,
       ),
     );
+  }
+
+  async function generateQuestions() {
+    setGenerationError("");
+    setGenerationStatus("");
+    setIsGenerating(true);
+    try {
+      const formData = new FormData();
+      formData.set("courseOfferingId", selectedOfferingId);
+      formData.set("topic", topic);
+      formData.set("sourceText", sourceText);
+      formData.set("materialId", materialId);
+      formData.set("questionCount", String(questionCount));
+      formData.set("difficulty", difficulty);
+      if (includeTheory) formData.set("includeTheory", "on");
+      const result = await generateQuizQuestions(formData);
+      if (result.error || !result.questions?.length) {
+        setGenerationError(result.error ?? "No questions were generated.");
+        return;
+      }
+
+      const mapped: DraftQuestion[] = result.questions.map((question: QuizQuestionDraft) => ({
+        ...question,
+      }));
+      const addedCount = addQuestions(mapped);
+      if (!addedCount) {
+        setGenerationError("This quiz already has 30 questions. Remove some before generating more.");
+        return;
+      }
+      setHasAiGeneratedQuestions(true);
+      setReviewedAiQuestions(false);
+      const source = result.sourceTitle ? ` from ${result.sourceTitle}` : "";
+      setGenerationStatus(
+        `Added ${addedCount} AI-generated question(s)${source}. Review every question, answer key, and marking guide before saving.`,
+      );
+    } catch (error) {
+      console.error("Quiz question generation failed:", error);
+      setGenerationError("Question generation failed. Please try again.");
+    } finally {
+      setIsGenerating(false);
+    }
   }
 
   function updateOption(
@@ -314,9 +386,9 @@ export function CreateQuizForm({
       <div className="mb-5">
         <h2 className="font-semibold">Create a sequential quiz</h2>
         <p className="mt-1 text-sm leading-5 text-slate-500">
-          Students see one timed question at a time. Answers are automatically
-          scored and correct options are never sent to the student during an
-          attempt.
+          Students see one timed question at a time. Choice answers are scored
+          automatically; theory answers are graded by a lecturer. Correct
+          options and marking guides are never sent during an attempt.
         </p>
       </div>
       {offerings.length ? (
@@ -326,7 +398,11 @@ export function CreateQuizForm({
             <select
               name="courseOfferingId"
               required
-              defaultValue=""
+              value={selectedOfferingId}
+              onChange={(event) => {
+                setSelectedOfferingId(event.target.value);
+                setMaterialId("");
+              }}
               className={fieldClassName}
             >
               <option value="" disabled>
@@ -340,6 +416,105 @@ export function CreateQuizForm({
               ))}
             </select>
           </label>
+          <section className="space-y-4 rounded-xl border border-violet-200 bg-violet-50/60 p-4 sm:p-5">
+            <div className="flex items-start gap-3">
+              <span className="flex size-10 shrink-0 items-center justify-center rounded-lg bg-white text-violet-700 shadow-sm">
+                <Sparkles size={19} aria-hidden="true" />
+              </span>
+              <div>
+                <h3 className="text-sm font-semibold text-slate-900">Generate a quiz draft with AI</h3>
+                <p className="mt-1 text-xs leading-5 text-slate-600">
+                  Google Gemini receives your topic, notes, and/or selected course-material excerpts.
+                  Do not include personal student information. Generated questions are drafts and must
+                  be checked by you before saving.
+                </p>
+              </div>
+            </div>
+            <div className="grid gap-3 sm:grid-cols-2">
+              <label className="block text-sm font-medium text-slate-700">
+                Topic
+                <input
+                  value={topic}
+                  onChange={(event) => setTopic(event.target.value)}
+                  maxLength={500}
+                  placeholder="e.g. Cell structure"
+                  className={fieldClassName}
+                />
+              </label>
+              <label className="block text-sm font-medium text-slate-700">
+                Uploaded course material
+                <select
+                  value={materialId}
+                  onChange={(event) => setMaterialId(event.target.value)}
+                  className={fieldClassName}
+                >
+                  <option value="">No uploaded material</option>
+                  {materials
+                    .filter((material) => material.courseOfferingId === selectedOfferingId)
+                    .map((material) => (
+                      <option key={material.id} value={material.id}>
+                        {material.title} ({material.fileName})
+                      </option>
+                    ))}
+                </select>
+              </label>
+              <label className="block text-sm font-medium text-slate-700 sm:col-span-2">
+                Lecturer notes (optional)
+                <textarea
+                  value={sourceText}
+                  onChange={(event) => setSourceText(event.target.value)}
+                  maxLength={10000}
+                  rows={3}
+                  placeholder="Paste relevant notes to guide the questions"
+                  className={fieldClassName}
+                />
+              </label>
+              <label className="block text-sm font-medium text-slate-700">
+                Number of questions
+                <select
+                  value={questionCount}
+                  onChange={(event) => setQuestionCount(Number(event.target.value))}
+                  className={fieldClassName}
+                >
+                  {[3, 5, 8, 10, 15].map((count) => (
+                    <option key={count} value={count}>{count}</option>
+                  ))}
+                </select>
+              </label>
+              <label className="block text-sm font-medium text-slate-700">
+                Difficulty
+                <select
+                  value={difficulty}
+                  onChange={(event) => setDifficulty(event.target.value)}
+                  className={fieldClassName}
+                >
+                  <option value="introductory">Introductory</option>
+                  <option value="intermediate">Intermediate</option>
+                  <option value="challenging">Challenging</option>
+                </select>
+              </label>
+              <label className="flex items-center gap-2 text-sm text-slate-700 sm:col-span-2">
+                <input
+                  type="checkbox"
+                  checked={includeTheory}
+                  onChange={(event) => setIncludeTheory(event.target.checked)}
+                  className="accent-violet-700"
+                />
+                Include theory questions for manual lecturer grading
+              </label>
+            </div>
+            <button
+              type="button"
+              onClick={() => void generateQuestions()}
+              disabled={isGenerating || isPending || !selectedOfferingId}
+              className="inline-flex items-center gap-2 rounded-lg bg-violet-700 px-4 py-2.5 text-sm font-semibold text-white hover:bg-violet-800 disabled:cursor-not-allowed disabled:opacity-60"
+            >
+              {isGenerating ? <LoaderCircle size={16} className="animate-spin" aria-hidden="true" /> : <Sparkles size={16} aria-hidden="true" />}
+              {isGenerating ? "Generating..." : "Generate draft questions"}
+            </button>
+            {generationError ? <p role="alert" className="text-sm text-red-700">{generationError}</p> : null}
+            {generationStatus ? <p role="status" className="text-sm text-emerald-800">{generationStatus}</p> : null}
+          </section>
           <label className="block text-sm font-medium text-slate-700">
             Quiz title
             <input
@@ -369,7 +544,7 @@ export function CreateQuizForm({
               <input
                 type="checkbox"
                 name="randomiseQuestions"
-                className="accent-[#174a7e]"
+                className="accent-[#006b3f]"
               />
               Randomise question order
             </label>
@@ -378,7 +553,7 @@ export function CreateQuizForm({
                 type="checkbox"
                 name="showFinalScore"
                 defaultChecked
-                className="accent-[#174a7e]"
+                className="accent-[#006b3f]"
               />
               Show final score to students
             </label>
@@ -386,7 +561,7 @@ export function CreateQuizForm({
               <input
                 type="checkbox"
                 name="publishNow"
-                className="accent-[#174a7e]"
+                className="accent-[#006b3f]"
               />
               Publish immediately
             </label>
@@ -399,6 +574,12 @@ export function CreateQuizForm({
             name="questions"
             value={JSON.stringify(questionPayload)}
           />
+          {hasAiGeneratedQuestions ? (
+            <input type="hidden" name="containsAiGeneratedQuestions" value="on" />
+          ) : null}
+          {hasAiGeneratedQuestions && reviewedAiQuestions ? (
+            <input type="hidden" name="reviewedAiQuestions" value="on" />
+          ) : null}
 
           <div className="space-y-4">
             {questions.map((question, questionIndex) => (
@@ -438,12 +619,16 @@ export function CreateQuizForm({
                             ...current,
                             type,
                             options:
-                              type === "TRUE_FALSE"
+                              type === "SHORT_ANSWER"
+                                ? []
+                                : type === "TRUE_FALSE"
                                 ? [
                                     { text: "True", isCorrect: false },
                                     { text: "False", isCorrect: false },
                                   ]
-                                : current.options,
+                                : current.options.length
+                                  ? current.options
+                                  : [{ text: "", isCorrect: false }, { text: "", isCorrect: false }],
                           }));
                         }}
                         className={fieldClassName}
@@ -451,6 +636,7 @@ export function CreateQuizForm({
                         <option value="MULTIPLE_CHOICE">Single answer</option>
                         <option value="MULTIPLE_SELECT">Select all that apply</option>
                         <option value="TRUE_FALSE">True / false</option>
+                        <option value="SHORT_ANSWER">Theory / short answer</option>
                       </select>
                     </label>
                     <label className="block text-sm font-medium text-slate-700">
@@ -489,7 +675,24 @@ export function CreateQuizForm({
                     </label>
                   </div>
 
-                  <div className="space-y-2">
+                  {question.type === "SHORT_ANSWER" ? (
+                    <label className="block text-sm font-medium text-slate-700">
+                      Suggested answer or marking guide
+                      <textarea
+                        required
+                        maxLength={8000}
+                        rows={4}
+                        value={question.answerGuide}
+                        onChange={(event) =>
+                          updateQuestion(questionIndex, (current) => ({
+                            ...current,
+                            answerGuide: event.target.value,
+                          }))
+                        }
+                        className={fieldClassName}
+                      />
+                    </label>
+                  ) : <div className="space-y-2">
                     <p className="text-sm font-medium text-slate-700">
                       Options{" "}
                       <span className="font-normal text-slate-500">
@@ -522,7 +725,7 @@ export function CreateQuizForm({
                             }
                           }}
                           aria-label={`Mark option ${optionIndex + 1} correct`}
-                          className="size-4 shrink-0 accent-[#174a7e]"
+                          className="size-4 shrink-0 accent-[#006b3f]"
                         />
                         <input
                           value={option.text}
@@ -572,14 +775,15 @@ export function CreateQuizForm({
                         Add option
                       </button>
                     ) : null}
-                  </div>
+                  </div>}
                   {questions.length > 1 ? (
                     <button
                       type="button"
                       onClick={() =>
-                        setQuestions((current) =>
-                          current.filter((_, index) => index !== questionIndex),
-                        )
+                        {
+                          if (hasAiGeneratedQuestions) setReviewedAiQuestions(false);
+                          setQuestions((current) => current.filter((_, index) => index !== questionIndex));
+                        }
                       }
                       className="text-sm font-semibold text-red-700 underline"
                     >
@@ -592,18 +796,35 @@ export function CreateQuizForm({
             {questions.length < 30 ? (
               <button
                 type="button"
-                onClick={() => setQuestions((current) => [...current, newQuestion()])}
+                onClick={() => {
+                  if (hasAiGeneratedQuestions) setReviewedAiQuestions(false);
+                  setQuestions((current) => [...current, newQuestion()]);
+                }}
                 className="rounded-lg border border-slate-300 px-3 py-2 text-sm font-semibold text-slate-700 hover:bg-slate-50"
               >
                 Add question
               </button>
             ) : null}
           </div>
+          {hasAiGeneratedQuestions ? (
+            <label className="flex items-start gap-3 rounded-lg border border-amber-200 bg-amber-50 p-4 text-sm leading-6 text-amber-950">
+              <input
+                type="checkbox"
+                checked={reviewedAiQuestions}
+                onChange={(event) => setReviewedAiQuestions(event.target.checked)}
+                className="mt-1 size-4 shrink-0 accent-[#006b3f]"
+              />
+              <span>
+                I reviewed every AI-generated question, correct answer, and marking guide, and
+                corrected any issues before saving this quiz.
+              </span>
+            </label>
+          ) : null}
           <ActionMessage state={state} />
           <button
             type="submit"
-            disabled={isPending}
-            className="rounded-lg bg-[#174a7e] px-4 py-2.5 text-sm font-semibold text-white hover:bg-[#103b68] disabled:opacity-60"
+            disabled={isPending || (hasAiGeneratedQuestions && !reviewedAiQuestions)}
+            className="rounded-lg bg-[#006b3f] px-4 py-2.5 text-sm font-semibold text-white hover:bg-[#005531] disabled:opacity-60"
           >
             {isPending ? "Saving..." : "Save quiz"}
           </button>
@@ -627,7 +848,7 @@ export function PublishQuizButton({ quizId }: { quizId: string }) {
         <button
           type="submit"
           disabled={isPending}
-          className="rounded-lg bg-[#174a7e] px-3 py-2 text-sm font-semibold text-white hover:bg-[#103b68] disabled:opacity-60"
+          className="rounded-lg bg-[#006b3f] px-3 py-2 text-sm font-semibold text-white hover:bg-[#005531] disabled:opacity-60"
         >
           {isPending ? "Publishing..." : "Publish quiz"}
         </button>
@@ -636,6 +857,101 @@ export function PublishQuizButton({ quizId }: { quizId: string }) {
         <ActionMessage state={state} />
       </div>
     </div>
+  );
+}
+
+export function GradeShortAnswerForm({
+  quizSessionId,
+  questionId,
+  prompt,
+  answer,
+  points,
+  answerGuide,
+  currentScore,
+  currentFeedback,
+  isGraded,
+}: {
+  quizSessionId: string;
+  questionId: string;
+  prompt: string;
+  answer: string;
+  points: number;
+  answerGuide: string | null;
+  currentScore: number;
+  currentFeedback: string;
+  isGraded: boolean;
+}) {
+  const [state, formAction, isPending] = useActionState(gradeShortAnswer, {});
+  const router = useRouter();
+  const formId = `grade-theory-${questionId}`;
+
+  useEffect(() => {
+    if (!state.success) return;
+    router.refresh();
+  }, [router, state.success]);
+
+  return (
+    <section className="rounded-lg border border-violet-200 bg-violet-50/50 p-4">
+      <div className="flex flex-wrap items-start justify-between gap-2">
+        <div>
+          <h4 className="text-sm font-semibold text-slate-900">
+            Theory answer · {points} point{points === 1 ? "" : "s"}
+          </h4>
+          <p className="mt-1 text-sm font-medium text-slate-700">{prompt}</p>
+        </div>
+        <span className={`rounded-full px-2.5 py-1 text-xs font-semibold ${
+          isGraded ? "bg-emerald-100 text-emerald-800" : "bg-amber-100 text-amber-900"
+        }`}>
+          {isGraded ? "Graded" : "Awaiting review"}
+        </span>
+      </div>
+      <blockquote className="mt-3 whitespace-pre-wrap rounded-lg border-l-4 border-violet-300 bg-white p-3 text-sm leading-6 text-slate-700">
+        {answer}
+      </blockquote>
+      {answerGuide ? (
+        <details className="mt-3 rounded-lg bg-white px-3 py-2 text-sm text-slate-700">
+          <summary className="cursor-pointer font-medium">Suggested answer / marking guide</summary>
+          <p className="mt-2 whitespace-pre-wrap leading-6">{answerGuide}</p>
+        </details>
+      ) : null}
+      <form id={formId} action={formAction} className="mt-3 grid gap-3 sm:grid-cols-[10rem_1fr_auto] sm:items-end">
+        <input type="hidden" name="quizSessionId" value={quizSessionId} />
+        <input type="hidden" name="questionId" value={questionId} />
+        <label className="block text-sm font-medium text-slate-700">
+          Score (max {points})
+          <input
+            type="number"
+            name="score"
+            min="0"
+            max={points}
+            step="0.01"
+            defaultValue={currentScore}
+            required
+            className={fieldClassName}
+          />
+        </label>
+        <label className="block text-sm font-medium text-slate-700">
+          Feedback for student
+          <textarea
+            name="feedback"
+            maxLength={3000}
+            rows={2}
+            defaultValue={currentFeedback}
+            className={fieldClassName}
+          />
+        </label>
+        <button
+          type="submit"
+          disabled={isPending}
+          className="rounded-lg bg-violet-700 px-4 py-2.5 text-sm font-semibold text-white hover:bg-violet-800 disabled:opacity-60"
+        >
+          {isPending ? "Saving..." : isGraded ? "Update grade" : "Save grade"}
+        </button>
+      </form>
+      <div className="mt-2">
+        <ActionMessage state={state} />
+      </div>
+    </section>
   );
 }
 
@@ -658,7 +974,7 @@ export function StartQuizButton({ quizId }: { quizId: string }) {
         <button
           type="submit"
           disabled={isPending}
-          className="rounded-lg bg-[#174a7e] px-4 py-2.5 text-sm font-semibold text-white hover:bg-[#103b68] disabled:opacity-60"
+          className="rounded-lg bg-[#006b3f] px-4 py-2.5 text-sm font-semibold text-white hover:bg-[#005531] disabled:opacity-60"
         >
           {isPending ? "Opening..." : "Start / resume quiz"}
         </button>
@@ -690,40 +1006,59 @@ export function QuizAnswerForm({
   const [state, formAction, isPending] = useActionState(submitQuizAnswer, {});
   const router = useRouter();
   const [selectedIds, setSelectedIds] = useState<string[]>([]);
+  const [answerText, setAnswerText] = useState("");
   const formRef = useRef<HTMLFormElement>(null);
   const expirySubmitted = useRef(false);
-  const [remainingSeconds, setRemainingSeconds] = useState(
-    () => Math.max(0, Math.ceil((new Date(deadline).getTime() - Date.now()) / 1000)),
-  );
+
+  const [remainingSeconds, setRemainingSeconds] = useState(durationSeconds);
 
   useEffect(() => {
-    const timer = window.setInterval(() => {
+    const updateCountdown = () => {
       const remaining = Math.max(
         0,
         Math.ceil((new Date(deadline).getTime() - Date.now()) / 1000),
       );
+
       setRemainingSeconds(remaining);
-      if (remaining === 0 && !expirySubmitted.current && !state.success && !isPending) {
+
+      if (
+        remaining === 0 &&
+        !expirySubmitted.current &&
+        !state.success &&
+        !isPending
+      ) {
         expirySubmitted.current = true;
         formRef.current?.requestSubmit();
       }
-    }, 250);
+    };
+
+    // Calculate the actual time after the component mounts.
+    updateCountdown();
+
+    const timer = window.setInterval(updateCountdown, 250);
+
     return () => window.clearInterval(timer);
   }, [deadline, isPending, state.success]);
 
   useEffect(() => {
     if (!state.success) return;
+
     const refresh = window.setTimeout(() => router.refresh(), 1000);
+
     return () => window.clearTimeout(refresh);
   }, [router, state.success]);
+
 
   return (
     <form ref={formRef} action={formAction} className="mt-7 space-y-6">
       <input type="hidden" name="sessionId" value={sessionId} />
       <input type="hidden" name="questionIndex" value={questionIndex} />
       <input type="hidden" name="optionIds" value={JSON.stringify(selectedIds)} />
+      <input type="hidden" name="answerText" value={answerText} />
       <div className="flex items-center justify-between gap-4">
-        <p className="text-sm font-medium text-white/75">Choose your answer</p>
+        <p className="text-sm font-medium text-white/75">
+          {question.type === "SHORT_ANSWER" ? "Write your answer" : "Choose your answer"}
+        </p>
         <p
           aria-live="off"
           className={`rounded-full border px-4 py-2 text-sm font-bold tabular-nums ${
@@ -745,7 +1080,7 @@ export function QuizAnswerForm({
       >
         <div
           className={`h-full rounded-full transition-[width] duration-300 ${
-            remainingSeconds <= 10 ? "bg-rose-400" : "bg-cyan-300"
+            remainingSeconds <= 10 ? "bg-rose-400" : "bg-[#d6ad2b]"
           }`}
           style={{
             width: `${Math.min(100, (remainingSeconds / durationSeconds) * 100)}%`,
@@ -754,55 +1089,73 @@ export function QuizAnswerForm({
       </div>
       <fieldset
         disabled={isPending || Boolean(state.success)}
-        className="grid gap-3 sm:grid-cols-2"
+        className={question.type === "SHORT_ANSWER" ? "space-y-3" : "grid gap-3 sm:grid-cols-2"}
       >
-        <legend className="sr-only">Answer options</legend>
-        {question.options.map((option, index) => {
-          const colors = [
-            "from-rose-500 to-rose-600 hover:from-rose-400 hover:to-rose-500",
-            "from-sky-500 to-blue-600 hover:from-sky-400 hover:to-blue-500",
-            "from-amber-400 to-orange-500 hover:from-amber-300 hover:to-orange-400",
-            "from-emerald-500 to-green-600 hover:from-emerald-400 hover:to-green-500",
-          ];
-          const selected = selectedIds.includes(option.id);
-          return (
-            <label
-              key={option.id}
-              className={`group relative flex min-h-24 cursor-pointer items-center gap-4 overflow-hidden rounded-2xl bg-gradient-to-br p-5 text-left text-white shadow-lg transition duration-200 hover:-translate-y-0.5 hover:shadow-xl focus-within:ring-4 focus-within:ring-white/60 ${
-                colors[index % colors.length]
-              } ${selected ? "ring-4 ring-white ring-offset-2 ring-offset-[#101c3d]" : ""} ${
-                state.success ? "cursor-default opacity-70" : ""
-              }`}
-            >
-              <input
-                type={question.type === "MULTIPLE_SELECT" ? "checkbox" : "radio"}
-                name={`answer-${questionIndex}`}
-                checked={selectedIds.includes(option.id)}
-                onChange={(event) => {
-                  if (question.type === "MULTIPLE_SELECT") {
-                    setSelectedIds((ids) =>
-                      event.target.checked
-                        ? [...ids, option.id]
-                        : ids.filter((id) => id !== option.id),
-                    );
-                  } else {
-                    setSelectedIds([option.id]);
-                  }
-                }}
-                className="sr-only"
-              />
-              <span
-                aria-hidden="true"
-                className="flex size-10 shrink-0 items-center justify-center rounded-xl bg-black/15 text-sm font-black"
-              >
-                {String.fromCharCode(65 + index)}
-              </span>
-              <span className="text-base font-bold leading-6 sm:text-lg">
-                {option.text}
-              </span>
+        <legend className="sr-only">
+          {question.type === "SHORT_ANSWER" ? "Write your answer" : "Answer options"}
+        </legend>
+        {question.type === "SHORT_ANSWER" ? (
+          <>
+            <label htmlFor={`theory-answer-${questionIndex}`} className="block text-sm font-medium text-white/85">
+              Write your answer. Your lecturer will review and grade it.
             </label>
-          );
-        })}
+            <textarea
+              id={`theory-answer-${questionIndex}`}
+              value={answerText}
+              onChange={(event) => setAnswerText(event.target.value)}
+              maxLength={5000}
+              rows={6}
+              aria-required="true"
+              placeholder="Enter your answer..."
+              className="w-full rounded-xl border border-slate-200 bg-white px-4 py-3 text-sm text-slate-900 outline-none focus:ring-4 focus:ring-white/40"
+            />
+          </>
+        ) : question.options.map((option, index) => {
+            const colors = [
+              "from-rose-500 to-rose-600 hover:from-rose-400 hover:to-rose-500",
+              "from-[#006b3f] to-[#004b2b] hover:from-[#005531] hover:to-[#00381f]",
+              "from-amber-400 to-orange-500 hover:from-amber-300 hover:to-orange-400",
+              "from-emerald-500 to-green-600 hover:from-emerald-400 hover:to-green-500",
+            ];
+            const selected = selectedIds.includes(option.id);
+            return (
+              <label
+                key={option.id}
+                className={`group relative flex min-h-24 cursor-pointer items-center gap-4 overflow-hidden rounded-2xl bg-gradient-to-br p-5 text-left text-white shadow-lg transition duration-200 hover:-translate-y-0.5 hover:shadow-xl focus-within:ring-4 focus-within:ring-white/60 ${
+                  colors[index % colors.length]
+                } ${selected ? "ring-4 ring-white ring-offset-2 ring-offset-[#00381f]" : ""} ${
+                  state.success ? "cursor-default opacity-70" : ""
+                }`}
+              >
+                <input
+                  type={question.type === "MULTIPLE_SELECT" ? "checkbox" : "radio"}
+                  name={`answer-${questionIndex}`}
+                  checked={selectedIds.includes(option.id)}
+                  onChange={(event) => {
+                    if (question.type === "MULTIPLE_SELECT") {
+                      setSelectedIds((ids) =>
+                        event.target.checked
+                          ? [...ids, option.id]
+                          : ids.filter((id) => id !== option.id),
+                      );
+                    } else {
+                      setSelectedIds([option.id]);
+                    }
+                  }}
+                  className="sr-only"
+                />
+                <span
+                  aria-hidden="true"
+                  className="flex size-10 shrink-0 items-center justify-center rounded-xl bg-black/15 text-sm font-black"
+                >
+                  {String.fromCharCode(65 + index)}
+                </span>
+                <span className="text-base font-bold leading-6 sm:text-lg">
+                  {option.text}
+                </span>
+              </label>
+            );
+          })}
       </fieldset>
       {state.success ? (
         <div
@@ -833,7 +1186,7 @@ export function QuizAnswerForm({
             disabled={isPending || remainingSeconds === 0}
             className="w-full rounded-xl bg-white px-5 py-4 text-base font-extrabold text-[#142044] shadow-lg transition hover:bg-blue-50 disabled:cursor-not-allowed disabled:opacity-60 sm:w-auto sm:min-w-48"
           >
-            {isPending ? "Locking in..." : "Lock in answer"}
+            {isPending ? "Submitting..." : question.type === "SHORT_ANSWER" ? "Submit answer" : "Lock in answer"}
           </button>
         </>
       )}

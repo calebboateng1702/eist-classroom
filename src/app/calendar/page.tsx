@@ -5,6 +5,7 @@ import {
   ClipboardList,
   Download,
   Megaphone,
+  Presentation,
 } from "lucide-react";
 import type { LucideIcon } from "lucide-react";
 import Link from "next/link";
@@ -27,7 +28,7 @@ const eventDetails: Record<
   meeting: {
     label: "Weekly class",
     icon: CalendarDays,
-    style: "bg-sky-50 text-sky-800",
+    style: "bg-green-50 text-green-800",
   },
   attendance: {
     label: "Attendance session",
@@ -42,12 +43,17 @@ const eventDetails: Record<
   quiz: {
     label: "Quiz availability",
     icon: BookOpen,
-    style: "bg-violet-50 text-violet-800",
+    style: "bg-amber-50 text-amber-800",
   },
   announcement: {
     label: "Announcement",
     icon: Megaphone,
     style: "bg-blue-50 text-blue-800",
+  },
+  presentation: {
+    label: "Presentation",
+    icon: Presentation,
+    style: "bg-violet-50 text-violet-800",
   },
 };
 
@@ -110,13 +116,13 @@ async function CalendarContent({
             <h1 className="text-xl font-semibold">Upcoming activity</h1>
             <p className="mt-1 text-sm leading-6 text-slate-500">
               Showing scheduled class sessions, published assessment deadlines,
-              quiz availability, and announcements in the selected upcoming
+              quiz availability, presentations, and announcements in the selected upcoming
               range. All dates use Ghana time.
             </p>
           </div>
           <a
             href={`/calendar/export?range=${range.id}`}
-            className="inline-flex w-fit shrink-0 items-center gap-2 rounded-lg border border-blue-200 bg-white px-3 py-2 text-sm font-semibold text-[#174a7e] hover:bg-blue-50"
+            className="inline-flex w-fit shrink-0 items-center gap-2 rounded-lg border border-blue-200 bg-white px-3 py-2 text-sm font-semibold text-[#006b3f] hover:bg-blue-50"
           >
             <Download size={16} aria-hidden="true" />
             Download calendar
@@ -130,7 +136,7 @@ async function CalendarContent({
               aria-current={option.id === range.id ? "page" : undefined}
               className={`rounded-full border px-3 py-1.5 text-xs font-semibold transition ${
                 option.id === range.id
-                  ? "border-[#174a7e] bg-[#174a7e] text-white"
+                  ? "border-[#006b3f] bg-[#006b3f] text-white"
                   : "border-slate-300 bg-white text-slate-600 hover:border-blue-300"
               }`}
             >
@@ -144,7 +150,7 @@ async function CalendarContent({
               <section key={key} aria-labelledby={`day-${key}`}>
                 <h2
                   id={`day-${key}`}
-                  className="sticky top-0 z-10 rounded-lg bg-[#f5f7fa]/95 py-2 text-sm font-semibold text-slate-700 backdrop-blur"
+                  className="sticky top-0 z-10 rounded-lg bg-[#f8faf7]/95 py-2 text-sm font-semibold text-slate-700 backdrop-blur"
                 >
                   {formatDay(dayEvents[0].startsAt)}
                 </h2>

@@ -1,5 +1,6 @@
 import { randomUUID } from "node:crypto";
 import { z } from "zod";
+import * as yauzl from "yauzl";
 
 export const MAX_DOCUMENT_BYTES = 10 * 1024 * 1024;
 const DEFAULT_BUCKET = "eist-documents";
@@ -84,6 +85,279 @@ function sanitizeFileName(fileName: string) {
   return normalized || "document";
 }
 
+const UUID_SEGMENT =
+  /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+
+function validatePrivateDocumentFolder(folder: string) {
+  const segments = folder.split("/");
+
+  const isValid =
+    segments.length === 3 &&
+    ["submissions", "materials"].includes(segments[0]) &&
+    segments.slice(1).every((segment) => UUID_SEGMENT.test(segment));
+
+  if (!isValid) {
+    throw new Error("Invalid private document storage folder.");
+  }
+}
+
+function validatePrivateDocumentKey(key: string) {
+  const segments = key.split("/");
+
+  const isValid =
+    segments.length === 5 &&
+    ["submissions", "materials"].includes(segments[0]) &&
+    segments.slice(1, 4).every((segment) => UUID_SEGMENT.test(segment)) &&
+    segments[4].length > 0 &&
+    segments[4].length <= 120 &&
+    segments[4] === sanitizeFileName(segments[4]);
+
+  if (!isValid) {
+    throw new Error("Invalid private document storage key.");
+  }
+}
+
+const MAX_ARCHIVE_ENTRIES = 500;
+const MAX_ARCHIVE_UNCOMPRESSED_BYTES = 100 * 1024 * 1024;
+const MAX_ARCHIVE_ENTRY_BYTES = 25 * 1024 * 1024;
+const MAX_COMPRESSION_RATIO = 100;
+const MAX_XML_BYTES = 1024 * 1024;
+
+const officeDocumentStructures = {
+  ".docx": {
+    mainFile: "word/document.xml",
+    contentType:
+      "application/vnd.openxmlformats-officedocument.wordprocessingml.document.main+xml",
+    rootElement: "document",
+  },
+  ".pptx": {
+    mainFile: "ppt/presentation.xml",
+    contentType:
+      "application/vnd.openxmlformats-officedocument.presentationml.presentation.main+xml",
+    rootElement: "presentation",
+  },
+  ".xlsx": {
+    mainFile: "xl/workbook.xml",
+    contentType:
+      "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet.main+xml",
+    rootElement: "workbook",
+  },
+} as const;
+
+
+async function inspectOfficeArchive(
+  file: File,
+  extension: ".docx" | ".pptx" | ".xlsx",
+): Promise<void> {
+  const buffer = Buffer.from(await file.arrayBuffer());
+
+  let archive: yauzl.ZipFile | undefined;
+
+  try {
+    archive = await yauzl.fromBufferPromise(buffer, {
+      autoClose: false,
+      lazyEntries: true,
+      decodeStrings: true,
+      validateEntrySizes: true,
+      strictFileNames: true,
+    });
+
+    const entries = new Map<string, yauzl.Entry>();
+    let declaredTotalBytes = 0;
+
+    for await (const entry of archive.eachEntry()) {
+      const name = entry.fileName;
+
+      if (
+        !name ||
+        name.startsWith("/") ||
+        name.includes("\\") ||
+        name.split("/").includes("..") ||
+        name.includes("\0")
+      ) {
+        throw new Error("Invalid archive entry.");
+      }
+
+      if (entries.has(name)) {
+        throw new Error("Duplicate archive entries are not allowed.");
+      }
+
+      if (entries.size >= MAX_ARCHIVE_ENTRIES) {
+        throw new Error("Too many archive entries.");
+      }
+
+      if (entry.isEncrypted() || !entry.canDecodeFileData()) {
+        throw new Error("Encrypted or unsupported archive entry.");
+      }
+
+      if (![0, 8].includes(entry.compressionMethod)) {
+        throw new Error("Unsupported compression method.");
+      }
+
+      if (
+        !Number.isSafeInteger(entry.uncompressedSize) ||
+        !Number.isSafeInteger(entry.compressedSize) ||
+        entry.uncompressedSize < 0 ||
+        entry.compressedSize < 0
+      ) {
+        throw new Error("Invalid archive entry size.");
+      }
+
+      if (entry.uncompressedSize > MAX_ARCHIVE_ENTRY_BYTES) {
+        throw new Error("Archive entry exceeds the size limit.");
+      }
+
+      if (
+        entry.uncompressedSize > 0 &&
+        entry.compressedSize === 0
+      ) {
+        throw new Error("Invalid archive compression data.");
+      }
+
+      const ratio =
+        entry.uncompressedSize / Math.max(entry.compressedSize, 1);
+
+      if (ratio > MAX_COMPRESSION_RATIO) {
+        throw new Error("Unsafe compression ratio.");
+      }
+
+      declaredTotalBytes += entry.uncompressedSize;
+
+      if (declaredTotalBytes > MAX_ARCHIVE_UNCOMPRESSED_BYTES) {
+        throw new Error("Archive exceeds the total size limit.");
+      }
+
+      entries.set(name, entry);
+    }
+
+    const structure = officeDocumentStructures[extension];
+
+    const requiredFiles = [
+      "[Content_Types].xml",
+      "_rels/.rels",
+      structure.mainFile,
+    ];
+
+    for (const name of requiredFiles) {
+      if (!entries.has(name)) {
+        throw new Error("Missing required Office document component.");
+      }
+    }
+
+    const xmlFiles = new Set(requiredFiles);
+    const xmlContents = new Map<string, string>();
+
+    let actualTotalBytes = 0;
+
+    // Decompress every entry and enforce limits using actual streamed bytes.
+    for (const [name, entry] of entries) {
+      const stream = await archive.openReadStreamPromise(entry);
+
+      const isRequiredXml = xmlFiles.has(name);
+      const chunks: Buffer[] = [];
+
+      let actualEntryBytes = 0;
+
+      for await (const chunk of stream) {
+        const data = Buffer.isBuffer(chunk)
+          ? chunk
+          : Buffer.from(chunk);
+
+        actualEntryBytes += data.length;
+        actualTotalBytes += data.length;
+
+        if (actualEntryBytes > MAX_ARCHIVE_ENTRY_BYTES) {
+          stream.destroy();
+          throw new Error("Actual archive entry size exceeds the limit.");
+        }
+
+        if (actualTotalBytes > MAX_ARCHIVE_UNCOMPRESSED_BYTES) {
+          stream.destroy();
+          throw new Error("Actual archive size exceeds the limit.");
+        }
+
+        if (isRequiredXml) {
+          if (actualEntryBytes > MAX_XML_BYTES) {
+            stream.destroy();
+            throw new Error("Office XML metadata exceeds the limit.");
+          }
+
+          chunks.push(data);
+        }
+      }
+
+      if (actualEntryBytes !== entry.uncompressedSize) {
+        throw new Error("Archive entry size does not match its metadata.");
+      }
+
+      if (isRequiredXml) {
+        xmlContents.set(
+          name,
+          Buffer.concat(chunks).toString("utf8"),
+        );
+      }
+    }
+
+    const contentTypes = xmlContents.get("[Content_Types].xml");
+    const relationships = xmlContents.get("_rels/.rels");
+    const mainDocument = xmlContents.get(structure.mainFile);
+
+    if (!contentTypes || !relationships || !mainDocument) {
+      throw new Error("Required Office XML files could not be read.");
+    }
+
+    if (
+      !contentTypes.includes(structure.contentType) ||
+      !contentTypes.includes(`/${structure.mainFile}`)
+    ) {
+      throw new Error("Invalid Office content type declaration.");
+    }
+
+    const relationshipTags =
+      relationships.match(/<Relationship\b[^>]*>/g) ?? [];
+
+    const hasCorrectRelationship = relationshipTags.some((tag) => {
+      const type = tag.match(/\bType\s*=\s*["']([^"']+)["']/)?.[1];
+      const target = tag.match(/\bTarget\s*=\s*["']([^"']+)["']/)?.[1];
+
+      return (
+        type?.endsWith("/officeDocument") &&
+        target?.replace(/^\/+/, "") === structure.mainFile
+      );
+    });
+
+    if (!hasCorrectRelationship) {
+      throw new Error("Invalid Office document root relationship.");
+    }
+
+    const rootElement = structure.rootElement;
+
+    const openingRoot = new RegExp(
+      `<(?:[\\w.-]+:)?${rootElement}(?:\\s[^>]*)?>`,
+    );
+
+    const closingRoot = new RegExp(
+      `</(?:[\\w.-]+:)?${rootElement}\\s*>`,
+    );
+
+    if (
+      !mainDocument.includes("<?xml") ||
+      !openingRoot.test(mainDocument) ||
+      !closingRoot.test(mainDocument)
+    ) {
+      throw new Error("Invalid Office main document XML.");
+    }
+  } catch {
+    throw new Error(
+      "This Office document is invalid, corrupted, or uses unsupported archive features.",
+    );
+  } finally {
+    archive?.close();
+  }
+}
+
+
+
 export async function validateDocumentFile(
   value: FormDataEntryValue | null,
 ): Promise<{ file: File; contentType: string } | null> {
@@ -117,6 +391,11 @@ export async function validateDocumentFile(
     ) {
       throw new Error("This office document has an invalid file signature.");
     }
+
+    await inspectOfficeArchive(
+      value,
+      extension as ".docx" | ".pptx" | ".xlsx",
+    );
   } else if (header.includes(0)) {
     throw new Error("Text documents must not contain binary data.");
   }
@@ -137,10 +416,12 @@ function storageHeaders(serviceRoleKey: string) {
 }
 
 export async function uploadPrivateDocument(
+
   folder: string,
   file: File,
   contentType: string,
 ): Promise<UploadedDocument> {
+  validatePrivateDocumentFolder(folder);
   const config = getStorageConfig();
   const fileName = sanitizeFileName(file.name);
   const key = `${folder}/${randomUUID()}/${fileName}`;
@@ -162,6 +443,7 @@ export async function uploadPrivateDocument(
 }
 
 export async function deletePrivateDocument(key: string) {
+  validatePrivateDocumentKey(key);
   const config = getStorageConfig();
   const response = await fetch(objectUrl(config.projectUrl, config.bucket, key), {
     method: "DELETE",
@@ -174,31 +456,36 @@ export async function deletePrivateDocument(key: string) {
   }
 }
 
-export async function createPrivateDocumentDownloadUrl(
+export async function downloadPrivateDocument(
   key: string,
   fileName: string,
-) {
+): Promise<Response> {
+  validatePrivateDocumentKey(key);
   const config = getStorageConfig();
-  const encodedKey = key.split("/").map(encodeURIComponent).join("/");
-  const response = await fetch(
-    `${config.projectUrl}/storage/v1/object/sign/${encodeURIComponent(config.bucket)}/${encodedKey}`,
-    {
-      method: "POST",
-      headers: {
-        ...storageHeaders(config.serviceRoleKey),
-        "Content-Type": "application/json",
-      },
-      body: JSON.stringify({ expiresIn: 120, download: sanitizeFileName(fileName) }),
-      cache: "no-store",
-    },
+  const response = await fetch(objectUrl(config.projectUrl, config.bucket, key), {
+    method: "GET",
+    headers: storageHeaders(config.serviceRoleKey),
+    cache: "no-store",
+  });
+  if (!response.ok || !response.body) {
+    console.error("Private document download failed with status:", response.status);
+    throw new Error("The document could not be downloaded.");
+  }
+
+  const safeName = sanitizeFileName(fileName);
+  const fallbackName = safeName.replace(/[^A-Za-z0-9._ -]/g, "_").replace(/["\\]/g, "_");
+  const encodedName = encodeURIComponent(safeName).replace(
+    /['()*]/g,
+    (character) => `%${character.charCodeAt(0).toString(16).toUpperCase()}`,
   );
-  if (!response.ok) {
-    console.error("Private document signing failed with status:", response.status);
-    throw new Error("A secure download link could not be created.");
-  }
-  const result = (await response.json()) as { signedURL?: unknown };
-  if (typeof result.signedURL !== "string") {
-    throw new Error("File storage returned an invalid download link.");
-  }
-  return new URL(result.signedURL, config.projectUrl);
+  const headers = new Headers({
+    "Cache-Control": "private, no-store",
+    "Content-Disposition": `attachment; filename="${fallbackName}"; filename*=UTF-8''${encodedName}`,
+    "Content-Type": response.headers.get("content-type") || "application/octet-stream",
+    "X-Content-Type-Options": "nosniff",
+  });
+  const contentLength = response.headers.get("content-length");
+  if (contentLength) headers.set("Content-Length", contentLength);
+
+  return new Response(response.body, { headers });
 }

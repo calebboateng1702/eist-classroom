@@ -15,6 +15,7 @@ export type WorkspaceNotification = {
   type: Prisma.NotificationCreateManyInput["type"];
   title: string;
   message: string;
+  link?: string;
 };
 
 export async function createWorkspaceNotifications(
@@ -35,6 +36,7 @@ export async function createWorkspaceNotifications(
         userId: id,
         type: notification.type,
         title: notification.title,
+        link: notification.link,
         message:
           notification.message.length > 500
             ? `${notification.message.slice(0, 497)}...`
@@ -49,7 +51,13 @@ export async function createWorkspaceNotifications(
 export async function emailWorkspaceNotification(
   recipients: NotificationRecipient[],
   notification: WorkspaceNotification,
-  destination: "/assignments" | "/materials" | "/quizzes" | "/notifications",
+  destination:
+    | "/assignments"
+    | "/materials"
+    | "/quizzes"
+    | "/presentations"
+    | "/feedback"
+    | "/notifications",
 ) {
   const uniqueRecipients = [
     ...new Map(recipients.map((recipient) => [recipient.id, recipient])).values(),

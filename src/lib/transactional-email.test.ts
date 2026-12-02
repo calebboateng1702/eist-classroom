@@ -44,6 +44,8 @@ test("sends escaped notification content to the configured application origin", 
     assert.equal(body[0].subject, "EIST CLASSROOM: New <quiz> posted");
     assert.match(body[0].html, /New &lt;quiz&gt;/);
     assert.match(body[0].html, /Review &lt;this&gt; material &amp; submit\./);
+    assert.match(body[0].html, /background:#006b3f;color:#fff/);
+    assert.match(body[0].html, /border-bottom:2px solid #d6ad2b/);
     assert.match(body[0].html, /https:\/\/classroom\.example\.edu\/quizzes/);
     assert.match(body[0].text, /https:\/\/classroom\.example\.edu\/quizzes/);
   } finally {

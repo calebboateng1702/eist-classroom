@@ -1,4 +1,4 @@
-import { Bell, Megaphone } from "lucide-react";
+import { Bell, Megaphone, MessagesSquare } from "lucide-react";
 import Link from "next/link";
 import { redirect } from "next/navigation";
 import { Suspense, type ReactNode } from "react";
@@ -32,6 +32,7 @@ async function NotificationsContent() {
         type: true,
         title: true,
         message: true,
+        link: true,
         readAt: true,
         createdAt: true,
         announcementId: true,
@@ -73,9 +74,11 @@ async function NotificationsContent() {
               >
                 <article className="flex flex-col justify-between gap-4 sm:flex-row sm:items-start">
                   <div className="flex gap-3">
-                    <span className="mt-0.5 flex size-9 shrink-0 items-center justify-center rounded-lg bg-white text-[#174a7e]">
+                    <span className="mt-0.5 flex size-9 shrink-0 items-center justify-center rounded-lg bg-white text-[#006b3f]">
                       {notification.type === "ANNOUNCEMENT" ? (
                         <Megaphone size={18} aria-hidden="true" />
+                      ) : notification.type === "FORUM" ? (
+                        <MessagesSquare size={18} aria-hidden="true" />
                       ) : (
                         <Bell size={18} aria-hidden="true" />
                       )}
@@ -98,7 +101,7 @@ async function NotificationsContent() {
                         </Link>
                       ) : (
                         <Link
-                          href={notificationDestination(notification.type)}
+                          href={notificationDestination(notification.type, notification.link)}
                           className="mt-2 inline-block text-xs font-semibold text-blue-800 underline-offset-2 hover:underline"
                         >
                           View related activity
@@ -150,14 +153,28 @@ function formatDate(value: Date) {
   }).format(value);
 }
 
-function notificationDestination(type: string) {
+function notificationDestination(type: string, link: string | null) {
+  if (
+    link?.startsWith("/") &&
+    !link.startsWith("//") &&
+    !link.includes("\\") &&
+    !/[\u0000-\u001f]/.test(link)
+  ) {
+    return link;
+  }
   switch (type) {
+    case "FORUM":
+      return "/forum";
     case "ASSIGNMENT":
       return "/assignments";
     case "QUIZ":
       return "/quizzes";
     case "GENERAL":
       return "/materials";
+    case "FEEDBACK":
+      return "/feedback";
+    case "PRESENTATION":
+      return "/presentations";
     case "ATTENDANCE":
       return "/attendance";
     default:

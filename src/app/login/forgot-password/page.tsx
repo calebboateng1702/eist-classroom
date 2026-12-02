@@ -3,7 +3,7 @@ import { ForgotPasswordForm } from "@/app/login/forgot-password-form";
 
 export default function ForgotPasswordPage() {
   return (
-    <main className="flex min-h-screen items-center justify-center bg-[#f5f7fa] px-5 py-12">
+    <main className="flex min-h-screen items-center justify-center bg-[#f8faf7] px-5 py-12">
       <div className="w-full max-w-md">
         <div className="rounded-2xl border border-slate-200 bg-white p-6 shadow-sm sm:p-8">
           <h1 className="text-2xl font-semibold tracking-tight text-slate-900">

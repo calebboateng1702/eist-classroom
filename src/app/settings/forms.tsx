@@ -71,7 +71,7 @@ export function ProfileForm({
         <button
           type="submit"
           disabled={isPending}
-          className="w-fit rounded-lg bg-[#174a7e] px-4 py-2.5 text-sm font-semibold text-white hover:bg-[#103b68] disabled:cursor-wait disabled:opacity-60 sm:col-span-2"
+          className="w-fit rounded-lg bg-[#006b3f] px-4 py-2.5 text-sm font-semibold text-white hover:bg-[#005531] disabled:cursor-wait disabled:opacity-60 sm:col-span-2"
         >
           {isPending ? "Saving..." : "Save profile"}
         </button>

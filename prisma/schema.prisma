@@ -54,6 +54,7 @@ enum QuestionType {
   MULTIPLE_CHOICE
   TRUE_FALSE
   MULTIPLE_SELECT
+  SHORT_ANSWER
 }
 
 enum QuizStatus {
@@ -81,7 +82,36 @@ enum NotificationType {
   ASSIGNMENT
   QUIZ
   ATTENDANCE
+  PRESENTATION
+  FEEDBACK
+  FORUM
   GENERAL
+}
+
+enum PresentationMode {
+  INDIVIDUAL
+  GROUP
+}
+
+enum PresentationAssessmentStatus {
+  DRAFT
+  PUBLISHED
+  CLOSED
+  ARCHIVED
+}
+
+enum PresentationEntryStatus {
+  PLANNED
+  SCHEDULED
+  SUBMITTED
+  PRESENTED
+  GRADED
+}
+
+enum CourseFeedbackStatus {
+  OPEN
+  RESPONDED
+  CLOSED
 }
 
 // ─────────────────────────────────────────────
@@ -119,6 +149,18 @@ model User {
   quizSessions         QuizSession[]
   sessions             Session[]
   accounts             Account[]
+
+  createdPresentationAssessments PresentationAssessment[] @relation("PresentationAssessmentCreator")
+  gradedPresentations            PresentationGrade[]      @relation("PresentationGrader")
+  receivedCourseFeedback         CourseFeedback[]         @relation("CourseFeedbackRecipient")
+  respondedCourseFeedback        CourseFeedback[]         @relation("CourseFeedbackResponder")
+  createdForumTopics             ForumTopic[]             @relation("ForumTopicAuthor")
+  moderatedForumTopics           ForumTopic[]             @relation("ForumTopicModerator")
+  createdForumReplies            ForumReply[]             @relation("ForumReplyAuthor")
+  moderatedForumReplies          ForumReply[]             @relation("ForumReplyModerator")
+  createdCourseChatMessages      CourseChatMessage[]      @relation("CourseChatMessageAuthor")
+  moderatedCourseChatMessages    CourseChatMessage[]      @relation("CourseChatMessageModerator")
+  courseForumReadStates          CourseForumReadState[]
 
   @@index([status])
   @@index([lastName, firstName])
@@ -294,11 +336,13 @@ model Student {
   createdAt     DateTime @default(now())
   updatedAt     DateTime @updatedAt
 
-  user              User                   @relation(fields: [userId], references: [id], onDelete: Cascade)
-  programme         Programme              @relation(fields: [programmeId], references: [id])
-  enrollments       ClassEnrollment[]
-  attendanceRecords AttendanceRecord[]
-  submissions       AssignmentSubmission[]
+  user                       User                      @relation(fields: [userId], references: [id], onDelete: Cascade)
+  programme                  Programme                 @relation(fields: [programmeId], references: [id])
+  enrollments                ClassEnrollment[]
+  attendanceRecords          AttendanceRecord[]
+  submissions                AssignmentSubmission[]
+  presentationParticipations PresentationParticipant[]
+  courseFeedback             CourseFeedback[]
 }
 
 model Staff {
@@ -361,13 +405,18 @@ model CourseOffering {
   academicYear  AcademicYear  @relation(fields: [academicYearId], references: [id])
   semester      Semester      @relation(fields: [semesterId], references: [id])
 
-  staff              CourseStaff[]
-  meetingSlots       CourseMeetingSlot[]
-  attendanceSessions AttendanceSession[]
-  materials          LearningMaterial[]
-  assignments        Assignment[]
-  quizzes            Quiz[]
-  announcements      Announcement[]
+  staff                   CourseStaff[]
+  meetingSlots            CourseMeetingSlot[]
+  attendanceSessions      AttendanceSession[]
+  materials               LearningMaterial[]
+  assignments             Assignment[]
+  quizzes                 Quiz[]
+  announcements           Announcement[]
+  presentationAssessments PresentationAssessment[]
+  courseFeedback          CourseFeedback[]
+  forumTopics             ForumTopic[]
+  chatMessages            CourseChatMessage[]
+  forumReadStates         CourseForumReadState[]
 
   @@unique([courseId, classId, academicYearId, semesterId])
   @@index([classId, academicYearId])
@@ -563,6 +612,7 @@ model QuizQuestion {
   quizId           String       @db.Uuid
   prompt           String
   type             QuestionType
+  answerGuide      String?
   points           Float        @default(1)
   timeLimitSeconds Int          @default(60)
   position         Int
@@ -610,16 +660,18 @@ model QuizSession {
 }
 
 model QuizQuestionAttempt {
-  id            String    @id @default(uuid()) @db.Uuid
-  quizSessionId String    @db.Uuid
-  questionId    String    @db.Uuid
-  startedAt     DateTime  @default(now())
-  deadlineAt    DateTime
-  submittedAt   DateTime?
-  response      Json?
-  pointsAwarded Float     @default(0)
-  isCorrect     Boolean?
-  timedOut      Boolean   @default(false)
+  id             String    @id @default(uuid()) @db.Uuid
+  quizSessionId  String    @db.Uuid
+  questionId     String    @db.Uuid
+  startedAt      DateTime  @default(now())
+  deadlineAt     DateTime
+  submittedAt    DateTime?
+  response       Json?
+  pointsAwarded  Float     @default(0)
+  isCorrect      Boolean?
+  timedOut       Boolean   @default(false)
+  manualFeedback String?
+  gradedAt       DateTime?
 
   quizSession QuizSession  @relation(fields: [quizSessionId], references: [id], onDelete: Cascade)
   question    QuizQuestion @relation(fields: [questionId], references: [id])
@@ -628,14 +680,15 @@ model QuizQuestionAttempt {
 }
 
 model QuizResult {
-  id              String   @id @default(uuid()) @db.Uuid
-  quizSessionId   String   @unique @db.Uuid
-  totalScore      Float
-  maximumScore    Float
-  percentage      Float
-  answeredCount   Int      @default(0)
-  unansweredCount Int      @default(0)
-  completedAt     DateTime @default(now())
+  id                String   @id @default(uuid()) @db.Uuid
+  quizSessionId     String   @unique @db.Uuid
+  totalScore        Float
+  maximumScore      Float
+  percentage        Float
+  answeredCount     Int      @default(0)
+  unansweredCount   Int      @default(0)
+  manualReviewCount Int      @default(0)
+  completedAt       DateTime @default(now())
 
   quizSession QuizSession @relation(fields: [quizSessionId], references: [id], onDelete: Cascade)
 }
@@ -683,6 +736,7 @@ model Notification {
   type           NotificationType
   title          String
   message        String
+  link           String?
   readAt         DateTime?
   createdAt      DateTime         @default(now())
 
@@ -690,6 +744,18 @@ model Notification {
   announcement Announcement? @relation(fields: [announcementId], references: [id])
 
   @@index([userId, readAt, createdAt])
+}
+
+model CourseForumReadState {
+  userId           String   @db.Uuid
+  courseOfferingId String   @db.Uuid
+  lastReadAt       DateTime @default(now())
+
+  user           User           @relation(fields: [userId], references: [id], onDelete: Cascade)
+  courseOffering CourseOffering @relation(fields: [courseOfferingId], references: [id], onDelete: Cascade)
+
+  @@id([userId, courseOfferingId])
+  @@index([courseOfferingId, lastReadAt])
 }
 
 // ─────────────────────────────────────────────
@@ -710,4 +776,188 @@ model AuditLog {
 
   @@index([actorId, createdAt])
   @@index([entityType, entityId])
+}
+
+// =====================================================
+// PRESENTATION ASSESSMENT
+// =====================================================
+
+model PresentationAssessment {
+  id                 String                       @id @default(uuid()) @db.Uuid
+  courseOfferingId   String                       @db.Uuid
+  createdById        String                       @db.Uuid
+  title              String
+  instructions       String?
+  mode               PresentationMode
+  status             PresentationAssessmentStatus @default(DRAFT)
+  resultsPublishedAt DateTime?
+  createdAt          DateTime                     @default(now())
+  updatedAt          DateTime                     @updatedAt
+
+  courseOffering CourseOffering @relation(fields: [courseOfferingId], references: [id], onDelete: Cascade)
+  createdBy      User           @relation("PresentationAssessmentCreator", fields: [createdById], references: [id])
+
+  entries        PresentationEntry[]
+  rubricCriteria PresentationRubricCriterion[]
+
+  @@index([courseOfferingId, status])
+  @@index([createdById])
+}
+
+model PresentationEntry {
+  id              String                  @id @default(uuid()) @db.Uuid
+  assessmentId    String                  @db.Uuid
+  title           String
+  topic           String?
+  scheduledAt     DateTime?
+  submissionDueAt DateTime?
+  durationMinutes Int?
+  location        String?
+  status          PresentationEntryStatus @default(PLANNED)
+  submissionText  String?
+  fileUrl         String?
+  fileName        String?
+  submittedAt     DateTime?
+  createdAt       DateTime                @default(now())
+  updatedAt       DateTime                @updatedAt
+
+  assessment   PresentationAssessment    @relation(fields: [assessmentId], references: [id], onDelete: Cascade)
+  participants PresentationParticipant[]
+  grade        PresentationGrade?
+
+  @@index([assessmentId, scheduledAt])
+  @@index([submissionDueAt])
+  @@index([status])
+}
+
+model PresentationParticipant {
+  id        String   @id @default(uuid()) @db.Uuid
+  entryId   String   @db.Uuid
+  studentId String   @db.Uuid
+  createdAt DateTime @default(now())
+
+  entry   PresentationEntry @relation(fields: [entryId], references: [id], onDelete: Cascade)
+  student Student           @relation(fields: [studentId], references: [id], onDelete: Cascade)
+
+  @@unique([entryId, studentId])
+  @@index([studentId])
+}
+
+model PresentationRubricCriterion {
+  id           String   @id @default(uuid()) @db.Uuid
+  assessmentId String   @db.Uuid
+  title        String
+  description  String?
+  weight       Float
+  position     Int
+  createdAt    DateTime @default(now())
+
+  assessment PresentationAssessment       @relation(fields: [assessmentId], references: [id], onDelete: Cascade)
+  scores     PresentationCriterionScore[]
+
+  @@unique([assessmentId, position])
+}
+
+model PresentationGrade {
+  id         String   @id @default(uuid()) @db.Uuid
+  entryId    String   @unique @db.Uuid
+  gradedById String   @db.Uuid
+  score      Float
+  comments   String?
+  gradedAt   DateTime @default(now())
+  updatedAt  DateTime @updatedAt
+
+  entry           PresentationEntry            @relation(fields: [entryId], references: [id], onDelete: Cascade)
+  gradedBy        User                         @relation("PresentationGrader", fields: [gradedById], references: [id])
+  criterionScores PresentationCriterionScore[]
+}
+
+model PresentationCriterionScore {
+  id          String   @id @default(uuid()) @db.Uuid
+  gradeId     String   @db.Uuid
+  criterionId String   @db.Uuid
+  score       Float
+  comments    String?
+  createdAt   DateTime @default(now())
+
+  grade     PresentationGrade           @relation(fields: [gradeId], references: [id], onDelete: Cascade)
+  criterion PresentationRubricCriterion @relation(fields: [criterionId], references: [id], onDelete: Cascade)
+
+  @@unique([gradeId, criterionId])
+}
+
+model CourseFeedback {
+  id               String               @id @default(uuid()) @db.Uuid
+  courseOfferingId String               @db.Uuid
+  studentId        String               @db.Uuid
+  recipientUserId  String?              @db.Uuid
+  message          String
+  response         String?
+  status           CourseFeedbackStatus @default(OPEN)
+  respondedById    String?              @db.Uuid
+  respondedAt      DateTime?
+  createdAt        DateTime             @default(now())
+  updatedAt        DateTime             @updatedAt
+
+  courseOffering CourseOffering @relation(fields: [courseOfferingId], references: [id], onDelete: Cascade)
+  student        Student        @relation(fields: [studentId], references: [id], onDelete: Cascade)
+  recipient      User?          @relation("CourseFeedbackRecipient", fields: [recipientUserId], references: [id], onDelete: SetNull)
+  respondedBy    User?          @relation("CourseFeedbackResponder", fields: [respondedById], references: [id], onDelete: SetNull)
+
+  @@index([courseOfferingId, createdAt])
+  @@index([studentId, createdAt])
+  @@index([recipientUserId, status, createdAt])
+}
+
+model ForumTopic {
+  id               String    @id @default(uuid()) @db.Uuid
+  courseOfferingId String    @db.Uuid
+  authorId         String    @db.Uuid
+  title            String
+  body             String
+  isLocked         Boolean   @default(false)
+  deletedAt        DateTime?
+  deletedById      String?   @db.Uuid
+  createdAt        DateTime  @default(now())
+  updatedAt        DateTime  @updatedAt
+
+  courseOffering CourseOffering @relation(fields: [courseOfferingId], references: [id], onDelete: Cascade)
+  author         User           @relation("ForumTopicAuthor", fields: [authorId], references: [id], onDelete: Cascade)
+  deletedBy      User?          @relation("ForumTopicModerator", fields: [deletedById], references: [id], onDelete: SetNull)
+  replies        ForumReply[]
+
+  @@index([courseOfferingId, createdAt])
+}
+
+model ForumReply {
+  id          String    @id @default(uuid()) @db.Uuid
+  topicId     String    @db.Uuid
+  authorId    String    @db.Uuid
+  body        String
+  deletedAt   DateTime?
+  deletedById String?   @db.Uuid
+  createdAt   DateTime  @default(now())
+  updatedAt   DateTime  @updatedAt
+
+  topic     ForumTopic @relation(fields: [topicId], references: [id], onDelete: Cascade)
+  author    User       @relation("ForumReplyAuthor", fields: [authorId], references: [id], onDelete: Cascade)
+  deletedBy User?      @relation("ForumReplyModerator", fields: [deletedById], references: [id], onDelete: SetNull)
+
+  @@index([topicId, createdAt])
+}
+
+model CourseChatMessage {
+  id               String    @id @default(uuid()) @db.Uuid
+  courseOfferingId String    @db.Uuid
+  authorId         String    @db.Uuid
+  body             String
+  deletedAt        DateTime?
+  deletedById      String?   @db.Uuid
+  createdAt        DateTime  @default(now())
+
+  courseOffering CourseOffering @relation(fields: [courseOfferingId], references: [id], onDelete: Cascade)
+  author         User           @relation("CourseChatMessageAuthor", fields: [authorId], references: [id], onDelete: Cascade)
+  deletedBy      User?          @relation("CourseChatMessageModerator", fields: [deletedById], references: [id], onDelete: SetNull)
+
+  @@index([courseOfferingId, createdAt])
 }

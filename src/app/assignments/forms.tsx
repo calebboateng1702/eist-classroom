@@ -112,7 +112,7 @@ export function CreateAssignmentForm({
           <input
             type="checkbox"
             name="publishNow"
-            className="mt-1 accent-[#174a7e]"
+            className="mt-1 accent-[#006b3f]"
           />
           <span>
             <span className="block font-medium">Publish immediately</span>
@@ -125,7 +125,7 @@ export function CreateAssignmentForm({
         <button
           type="submit"
           disabled={isPending}
-          className="rounded-lg bg-[#174a7e] px-4 py-2.5 text-sm font-semibold text-white hover:bg-[#103b68] disabled:cursor-wait disabled:opacity-60"
+          className="rounded-lg bg-[#006b3f] px-4 py-2.5 text-sm font-semibold text-white hover:bg-[#005531] disabled:cursor-wait disabled:opacity-60"
         >
           {isPending ? "Saving..." : "Save assignment"}
         </button>
@@ -148,7 +148,7 @@ export function PublishAssignmentButton({
         <button
           type="submit"
           disabled={isPending}
-          className="rounded-lg bg-[#174a7e] px-3 py-2 text-sm font-semibold text-white hover:bg-[#103b68] disabled:opacity-60"
+          className="rounded-lg bg-[#006b3f] px-3 py-2 text-sm font-semibold text-white hover:bg-[#005531] disabled:opacity-60"
         >
           {isPending ? "Publishing..." : "Publish to students"}
         </button>
@@ -241,7 +241,7 @@ export function StudentSubmissionForm({
               name="intent"
               value="submit"
               disabled={isPending}
-              className="rounded-lg bg-[#174a7e] px-3 py-2 text-sm font-semibold text-white hover:bg-[#103b68] disabled:opacity-60"
+              className="rounded-lg bg-[#006b3f] px-3 py-2 text-sm font-semibold text-white hover:bg-[#005531] disabled:opacity-60"
             >
               {isPending ? "Saving..." : "Submit assignment"}
             </button>
@@ -298,7 +298,7 @@ export function GradeSubmissionForm({
       <button
         type="submit"
         disabled={isPending}
-        className="rounded-lg bg-[#174a7e] px-3 py-2.5 text-sm font-semibold text-white hover:bg-[#103b68] disabled:opacity-60"
+        className="rounded-lg bg-[#006b3f] px-3 py-2.5 text-sm font-semibold text-white hover:bg-[#005531] disabled:opacity-60"
       >
         {isPending ? "Saving..." : "Save grade"}
       </button>

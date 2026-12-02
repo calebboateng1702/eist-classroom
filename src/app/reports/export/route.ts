@@ -80,6 +80,31 @@ async function staffReportCsv(userId: string, viewAll: boolean) {
     take: 200,
   });
   const offeringIds = offerings.map(({ id }) => id);
+  const presentationGrades = offeringIds.length
+    ? await prisma.presentationGrade.findMany({
+        where: {
+          entry: { assessment: { courseOfferingId: { in: offeringIds } } },
+        },
+        select: {
+          score: true,
+          gradedAt: true,
+          entry: {
+            select: {
+              title: true,
+              assessment: {
+                select: {
+                  title: true,
+                  resultsPublishedAt: true,
+                  courseOfferingId: true,
+                },
+              },
+            },
+          },
+        },
+        orderBy: { gradedAt: "desc" },
+        take: 5000,
+      })
+    : [];
   const rows: CsvValue[][] = [
     ["report", "course_code", "course_title", "class", "academic_year", "semester", "metric", "value"],
   ];
@@ -124,6 +149,7 @@ async function staffReportCsv(userId: string, viewAll: boolean) {
           }),
           prisma.quizResult.aggregate({
             where: {
+              manualReviewCount: 0,
               quizSession: {
                 status: "COMPLETED",
                 quiz: {
@@ -161,6 +187,21 @@ async function staffReportCsv(userId: string, viewAll: boolean) {
     rows.push([...dimensions, "published_assignments", assignmentsByOffering.get(offering.id) ?? 0]);
     rows.push([...dimensions, "published_quizzes", quizzesByOffering.get(offering.id) ?? 0]);
   }
+  for (const grade of presentationGrades) {
+    const offeringId = grade.entry.assessment.courseOfferingId;
+    const offering = offerings.find((item) => item.id === offeringId);
+    if (!offering) continue;
+    rows.push([
+      "presentation_grade",
+      offering.course.code,
+      offering.course.title,
+      offering.academicClass.code,
+      offering.academicYear.code,
+      offering.semester.name,
+      `${grade.entry.assessment.title} · ${grade.entry.title}`,
+      `${grade.score}/100${grade.entry.assessment.resultsPublishedAt ? " (published)" : " (unpublished)"}`,
+    ]);
+  }
 
   const totalSessions = sessionCounts.reduce((total, item) => total + item._count._all, 0);
   const totalAssignments = assignmentCounts.reduce((total, item) => total + item._count._all, 0);
@@ -181,6 +222,7 @@ async function staffReportCsv(userId: string, viewAll: boolean) {
   rows.push(["summary", "", "", "", "", "", "submitted_work", submissions]);
   rows.push(["summary", "", "", "", "", "", "published_quizzes", totalQuizzes]);
   rows.push(["summary", "", "", "", "", "", "completed_quiz_results", quizResults._count._all]);
+  rows.push(["summary", "", "", "", "", "", "graded_presentation_entries", presentationGrades.length]);
   rows.push([
     "summary",
     "",
@@ -198,6 +240,9 @@ async function staffReportCsv(userId: string, viewAll: boolean) {
   }
   if (offerings.length === 200) {
     rows.push(["note", "", "", "", "", "", "scope", "Limited to the first 200 course offerings"]);
+  }
+  if (presentationGrades.length === 5000) {
+    rows.push(["note", "", "", "", "", "", "scope", "Presentation grades limited to the first 5,000 records"]);
   }
 
   return encodeCsv(rows);
@@ -251,7 +296,7 @@ async function studentReportCsv(userId: string): Promise<string | null> {
   ];
 
   if (offeringIds.length) {
-    const [attendance, assignments, results] = await Promise.all([
+    const [attendance, assignments, results, presentationResults] = await Promise.all([
       prisma.attendanceRecord.findMany({
         where: {
           studentId: student.id,
@@ -300,12 +345,14 @@ async function studentReportCsv(userId: string): Promise<string | null> {
       }),
       prisma.quizResult.findMany({
         where: {
+          manualReviewCount: 0,
           quizSession: {
             userId,
             status: "COMPLETED",
             quiz: {
               courseOfferingId: { in: offeringIds },
               status: { in: ["PUBLISHED", "CLOSED", "ARCHIVED"] },
+              showFinalScore: true,
             },
           },
         },
@@ -323,6 +370,34 @@ async function studentReportCsv(userId: string): Promise<string | null> {
           },
         },
         orderBy: { completedAt: "desc" },
+        take: 50,
+      }),
+      prisma.presentationGrade.findMany({
+        where: {
+          entry: {
+            assessment: {
+              courseOfferingId: { in: offeringIds },
+              resultsPublishedAt: { not: null },
+            },
+            participants: { some: { studentId: student.id } },
+          },
+        },
+        select: {
+          score: true,
+          gradedAt: true,
+          entry: {
+            select: {
+              title: true,
+              assessment: {
+                select: {
+                  title: true,
+                  courseOfferingId: true,
+                },
+              },
+            },
+          },
+        },
+        orderBy: { gradedAt: "desc" },
         take: 50,
       }),
     ]);
@@ -380,7 +455,28 @@ async function studentReportCsv(userId: string): Promise<string | null> {
         result.completedAt,
       ]);
     }
-    if (attendance.length === 1000 || assignments.length === 100 || results.length === 50) {
+    for (const result of presentationResults) {
+      const offering = offeringById.get(result.entry.assessment.courseOfferingId);
+      if (!offering) continue;
+      rows.push([
+        "presentation",
+        student.studentNumber,
+        offering.course.code,
+        offering.course.title,
+        offering.academicClass.code,
+        offering.academicYear.code,
+        offering.semester.name,
+        `${result.entry.assessment.title}: ${result.entry.title}`,
+        `${result.score}/100`,
+        result.gradedAt,
+      ]);
+    }
+    if (
+      attendance.length === 1000 ||
+      assignments.length === 100 ||
+      results.length === 50 ||
+      presentationResults.length === 50
+    ) {
       rows.push([
         "note",
         student.studentNumber,
@@ -390,7 +486,7 @@ async function studentReportCsv(userId: string): Promise<string | null> {
         "",
         "",
         "scope",
-        "Attendance limited to 1000 marks, assignments to 100, quiz results to 50",
+        "Attendance limited to 1000 marks, assignments to 100, quiz results and presentation results to 50",
         "",
       ]);
     }

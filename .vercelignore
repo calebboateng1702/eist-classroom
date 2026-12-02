@@ -1,0 +1,8 @@
+.env
+.env.*
+*.backup
+*.bak
+node_modules
+.next
+.git
+.vercel

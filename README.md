@@ -2,7 +2,9 @@
 
 A digital classroom and learning platform for the Department of Educational
 Innovations in Science and Technology (EIST), KNUST, based on the supplied
-product specification.
+product specification. It is operated as a standalone, single-organization
+product on Vercel; it does not depend on KNUST hosting or an institution-owned
+domain. The current data model is EIST-specific and is not multi-tenant SaaS.
 
 ## Local setup
 
@@ -16,6 +18,9 @@ product specification.
    in `.env`; uploads stay unavailable until these values are configured.
    For email delivery, add `RESEND_API_KEY` and `EMAIL_FROM` from a verified
    sender domain in Resend.
+   To enable the optional Gemini AI features, set `GEMINI_API_KEY` and, if
+   needed, `GEMINI_MODEL` in the server environment. The default model is
+   `gemini-3.5-flash-lite`; never expose the API key to the browser or commit it.
 5. Apply migrations with `npx prisma migrate dev`.
 6. Generate the Prisma client with `npx prisma generate`.
 7. Seed roles and permissions with `npm run db:seed`.
@@ -44,21 +49,30 @@ signed-in operator are protected from status changes there.
 
 ## Production setup
 
-- Set `BETTER_AUTH_URL` to the canonical HTTPS origin and configure a unique
-  `BETTER_AUTH_SECRET` of at least 32 bytes through the hosting provider's
-  secret manager.
+- Deploy the production app to Vercel and use the project's stable Vercel
+  production hostname (for example, `eist-classroom.vercel.app`) as its public
+  origin. A custom domain is optional. Set `BETTER_AUTH_URL` to that exact
+  HTTPS origin in Vercel's Production environment; do not use a per-deployment
+  preview URL for production authentication links.
+- Configure a unique `BETTER_AUTH_SECRET` of at least 32 bytes through
+  Vercel's Production environment variables.
+- If enabling AI features, configure `GEMINI_API_KEY` as a server-only Vercel
+  secret and optionally set `GEMINI_MODEL`; use separate credentials for
+  staging and production, and complete the required data-controller review
+  before sending course materials or aggregates to Google Gemini.
 - Apply reviewed migrations with `npx prisma migrate deploy`; do not use
   `migrate dev` against production.
 - Provision administrator accounts through a controlled operator workflow and
   verify the identity and email address of users created in account
   provisioning before issuing credentials.
-- Configure and verify institutional email delivery before enabling password
-  resets or account verification. EIST CLASSROOM sends password-reset and
-  verification emails using Resend; configure `RESEND_API_KEY` and a verified
-  `EMAIL_FROM` sender in the hosting provider's secret manager. The sender
-  domain must have Resend's required DNS records, and `BETTER_AUTH_URL` must
-  point to the public HTTPS app origin so links route back to the application.
-  Password reset links expire after one hour and revoke existing sessions.
+- Configure and verify email delivery before enabling password resets or
+  account verification. EIST CLASSROOM sends password-reset and verification
+  emails using Resend; configure `RESEND_API_KEY` and a verified `EMAIL_FROM`
+  sender in the hosting provider's secret manager. The sender address/domain
+  is separate from the Vercel app hostname and must meet Resend's verification
+  requirements. `BETTER_AUTH_URL` must point to the public HTTPS app origin so
+  links route back to the application. Password reset links expire after one
+  hour and revoke existing sessions.
 - Configure trusted proxy/IP headers for the selected hosting provider and
   review rate limits, database access, backups, retention, and incident response
   before launch.
@@ -69,17 +83,21 @@ signed-in operator are protected from status changes there.
   the hosting provider's secret manager; never expose the service-role key to
   the browser or commit it. The application accepts PDF, DOCX, PPTX, XLSX, and
   TXT files, validates their extension, MIME type, and basic signature, and
-  serves them only after checking the signed-in user's enrollment or assigned
-  staff permissions. Configure the bucket's allowed MIME types to match those
-  formats.
+  streams them through an authenticated application route after checking the
+  signed-in user's enrollment or assigned staff permissions. Downloads do not
+  expose shareable Supabase signed URLs. Configure the bucket's allowed MIME
+  types to match those formats.
 - Configure the trusted reverse proxy to set/overwrite `X-Real-IP`; attendance
   and password audit records use that header and record the user agent.
 - Security headers are configured in `next.config.ts`, and a nonce-based CSP
   is applied by `proxy.ts`. The quiz PDF worker and English OCR worker/model
   are served from pinned local dependencies under `/ocr-assets`; keep those
   dependencies aligned with the asset route when upgrading them.
-- Do not enable facial recognition without the institutional approvals and
-  privacy safeguards required by the product specification.
+- Independent hosting does not remove privacy or data-controller obligations
+  for student information. Before production use, the product operator must
+  establish the required authorization, lawful basis, retention, and safeguards
+  with the responsible data controller. Do not enable facial recognition
+  without the required approvals and privacy safeguards.
 
 ## Vercel staging and release checks
 
@@ -88,8 +106,11 @@ Before the first public release:
 1. Create a separate staging database and a separate Vercel Preview/staging
    deployment. Supabase is a practical database choice for this app because it
    already uses Supabase Storage; create a separate Supabase project for
-   staging rather than sharing a production database. Choose the database and
-   Vercel regions only after EIST approves where student data may be stored.
+   staging rather than sharing a production database. Choose database and
+   Vercel regions based on applicable data-protection requirements and confirm
+   authorization with the responsible data controller before using real
+   student data. Vercel hosting is independent; it does not transfer or remove
+   those obligations.
 2. Give staging a stable HTTPS URL and set its `BETTER_AUTH_URL` to that exact
    origin in Vercel's Preview environment. Set `BETTER_AUTH_SECRET`,
    `DATABASE_URL`, `RESEND_API_KEY`, `EMAIL_FROM`, `SUPABASE_URL`, and
@@ -105,17 +126,19 @@ Before the first public release:
    `migrate dev` against hosted databases.
 5. On staging, verify account and role boundaries, student and lecturer
    workflows, private document upload/download access, QR/manual attendance,
-   quiz completion, and email links. Use synthetic test data. CI runs unit
-   tests, lint, type-check, and a production build; it does not replace these
-   staging checks.
+   quiz completion, presentation scheduling/submission/grading/results,
+   analytics visibility, course feedback scope and responses, and email links.
+   Use synthetic test data. CI runs unit tests, lint, type-check, and a
+   production build; it does not replace these staging checks.
 6. Before production migration, take a database backup and confirm a restore
    into a separate database. Check the provider's backup retention and recovery
-   point against EIST's requirements; do not treat an untested backup as
-   verified.
+   point against the product operator's documented requirements; do not treat
+   an untested backup as verified.
 7. Enable and test production error monitoring/alerts and review deployment
-   logs. Confirm the selected hosting and data regions, privacy approvals,
-   retention, incident response, and an identified owner for monitoring and
-   restores before importing real student data.
+   logs. The product operator must document the selected hosting and data
+   regions, authorization to process student information, retention, incident
+   response, and an identified owner for monitoring and restores before
+   importing real student data.
 
 The current release slice provides login, sign-out, database-backed sessions
 and rate limits, active-account checks, permission lookup/guards, the
@@ -176,6 +199,18 @@ and inline answer markers; staff must review and verify extracted content
 before saving. PDF files are processed in the browser and are not uploaded;
 the PDF worker, OCR worker, wasm core, and English language model are served
 from local pinned dependencies. Quiz attempts are rate limited per student.
+Staff can also generate draft multiple-choice, true/false, and short-answer
+questions with Gemini from a topic, lecturer notes, or authorized uploaded
+course material. Generated questions require an explicit staff review before
+saving; short-answer questions use lecturer grading and provisional quiz
+scores remain hidden until all written answers are graded. `/assistant` offers
+a course-grounded tutor that cites authorized learning materials. `/analytics`
+includes optional AI-generated cohort insights for course offerings with at
+least 10 active learners; it sends only aggregates and question excerpts to
+Google Gemini, not student names, IDs, answers, or individual scores. AI
+outputs are advisory and must not be used for automated grading or individual
+student decisions. Configure and disclose this third-party processing to the
+responsible data controller before enabling it with real student data.
 Reports provide institution-wide or assigned-course activity summaries for
 authorized staff, and personal attendance marks, assignment statuses, and
 quiz results for students. Unmarked attendance sessions are not inferred as absences.
@@ -183,7 +218,36 @@ Reports can be exported as role-scoped CSV files; exports are private,
 non-cacheable, bounded, and protect spreadsheet applications from formula
 injection. Staff can also export an authorized session register, including
 enrolled students with no recorded check-in; students can export only their own
-attendance records. Announcements
+attendance records. `/analytics` provides descriptive attendance-status,
+assignment, quiz, and presentation summaries scoped to the user's department,
+assigned offerings, or own student results. Student quiz scores respect each
+quiz's final-score visibility setting, and presentation grades are hidden until
+results are published. Query limits are surfaced in the UI when reached.
+`/feedback` supports identified course feedback from active enrollees and
+responses from authorized course staff. Students see their own feedback;
+assigned staff see course feedback addressed to them or to the teaching team.
+Feedback messages are not anonymous and are never included in notification
+emails. Course offering pages link to a per-course forum with asynchronous
+discussion topics, threaded replies, and a live-chat panel. Access is limited
+to active enrollees, assigned course staff, and course managers; students can
+remove their own posts, while assigned staff and course managers can close
+discussions or remove content. Chat refreshes every five seconds using
+authenticated, non-cacheable requests and is rate limited; it does not use a
+persistent WebSocket connection. `/forum` provides a Telegram-inspired inbox
+for course chats, with unread badges for incoming messages. New discussions
+notify active enrollees and assigned staff in-app; replies notify discussion
+participants and assigned staff. These notifications link to the discussion.
+Chat messages do not generate notification or email alerts. Apply the
+`20261202144500_course_forums` and
+`20261202150000_forum_inbox_notifications` migrations before using these features.
+Presentation schedules and supporting-material deadlines are visible
+in the calendar, dashboard, and reports; staff can update eligible published
+entries before submission, grading, or result publication, with in-app and
+email notifications to assigned students. Apply and verify the
+`20261202140000_course_feedback` and
+`20261202141000_presentation_submission_deadline` migrations in an isolated
+staging database before release; do not apply them directly to production
+without the documented backup and release checks. Announcements
 can be drafted
 by authorized staff, published to an assigned course offering or (for global
 managers) all active students, and surfaced in the in-app feed with database

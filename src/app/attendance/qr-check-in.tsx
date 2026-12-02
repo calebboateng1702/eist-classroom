@@ -130,7 +130,7 @@ export function QrCheckIn() {
         <button
           type="submit"
           disabled={isSubmitting || !token.trim()}
-          className="mt-3 rounded-lg bg-[#174a7e] px-4 py-2.5 text-sm font-semibold text-white hover:bg-[#103b68] disabled:cursor-wait disabled:opacity-60"
+          className="mt-3 rounded-lg bg-[#006b3f] px-4 py-2.5 text-sm font-semibold text-white hover:bg-[#005531] disabled:cursor-wait disabled:opacity-60"
         >
           {isSubmitting ? "Checking in..." : "Check in"}
         </button>

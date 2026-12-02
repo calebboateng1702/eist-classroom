@@ -3,6 +3,7 @@ import {
   CalendarDays,
   ClipboardList,
   FileText,
+  MessagesSquare,
 } from "lucide-react";
 import Link from "next/link";
 import { redirect } from "next/navigation";
@@ -204,6 +205,10 @@ async function StaffCourses({
                   <Link href="/announcements" className="hover:underline">
                     Announcements
                   </Link>
+                  <Link href={`/courses/${offering.id}/forum`} className="inline-flex items-center gap-1 hover:underline">
+                    <MessagesSquare size={13} aria-hidden="true" />
+                    Forum
+                  </Link>
                 </div>
               </article>
             ))}
@@ -396,6 +401,10 @@ async function StudentCourses({ userId }: { userId: string }) {
                   </Link>
                   <Link href="/announcements" className="hover:underline">
                     Announcements
+                  </Link>
+                  <Link href={`/courses/${offering.id}/forum`} className="inline-flex items-center gap-1 hover:underline">
+                    <MessagesSquare size={13} aria-hidden="true" />
+                    Forum
                   </Link>
                 </div>
               </article>

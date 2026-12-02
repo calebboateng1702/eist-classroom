@@ -4,13 +4,14 @@ import { Suspense } from "react";
 import { QuizAnswerForm } from "@/app/quizzes/forms";
 import { getCurrentUser } from "@/lib/current-user";
 import { prisma } from "@/lib/prisma";
+import { expireOverdueQuizQuestions } from "@/lib/quiz-attempt-progress";
 import { z } from "zod";
 
 const uuidSchema = z.string().uuid();
 const questionSnapshotSchema = z.object({
   id: uuidSchema,
   prompt: z.string(),
-  type: z.enum(["MULTIPLE_CHOICE", "TRUE_FALSE", "MULTIPLE_SELECT"]),
+  type: z.enum(["MULTIPLE_CHOICE", "TRUE_FALSE", "MULTIPLE_SELECT", "SHORT_ANSWER"]),
   points: z.number(),
   timeLimitSeconds: z.number(),
   options: z.array(
@@ -56,6 +57,14 @@ async function QuizAttemptContent({
     return <Unavailable message="This quiz attempt is unavailable." />;
   }
 
+  const advancedPastExpiredQuestions = await expireOverdueQuizQuestions(
+    parsedId.data,
+    user.id,
+  );
+  if (advancedPastExpiredQuestions) {
+    redirect(`/quizzes/attempt/${parsedId.data}?expired=1`);
+  }
+
   const session = await prisma.quizSession.findFirst({
     where: { id: parsedId.data, userId: user.id },
     select: {
@@ -85,6 +94,16 @@ async function QuizAttemptContent({
           percentage: true,
           answeredCount: true,
           unansweredCount: true,
+          manualReviewCount: true,
+        },
+      },
+      questionAttempts: {
+        where: { question: { type: "SHORT_ANSWER" } },
+        select: {
+          pointsAwarded: true,
+          manualFeedback: true,
+          gradedAt: true,
+          question: { select: { prompt: true, points: true } },
         },
       },
     },
@@ -95,24 +114,29 @@ async function QuizAttemptContent({
 
   if (session.status !== "IN_PROGRESS") {
     return (
-      <main className="min-h-screen bg-[#111b38] px-5 py-8 text-white sm:px-8 sm:py-10">
+      <main className="min-h-screen bg-[#00381f] px-5 py-8 text-white sm:px-8 sm:py-10">
         <Header />
         <section className="mx-auto mt-8 max-w-3xl overflow-hidden rounded-3xl border border-slate-200 bg-white text-slate-900 shadow-xl">
-          <div className="bg-gradient-to-br from-[#102a43] via-[#174a7e] to-[#0d2642] px-6 py-10 text-center text-white sm:px-10">
-            <p className="text-sm font-bold uppercase tracking-[0.2em] text-cyan-200">
+          <div className="bg-gradient-to-br from-[#004b2b] via-[#006b3f] to-[#00381f] px-6 py-10 text-center text-white sm:px-10">
+            <p className="text-sm font-bold uppercase tracking-[0.2em] text-[#f2d879]">
               Quiz complete
             </p>
             <h1 className="mt-3 text-3xl font-black tracking-tight sm:text-4xl">
               Nice work!
             </h1>
-            <p className="mt-2 text-sm text-blue-100">{session.quiz.title}</p>
+            <p className="mt-2 text-sm text-emerald-50">{session.quiz.title}</p>
           </div>
-          {session.quiz.showFinalScore && session.result ? (
+          {session.quiz.showFinalScore && session.result?.manualReviewCount ? (
+            <p className="px-6 py-7 text-center text-sm leading-6 text-amber-900 sm:px-10">
+              Your quiz is complete. Your theory answers are awaiting lecturer review, and your
+              score will be available after all answers are graded.
+            </p>
+          ) : session.quiz.showFinalScore && session.result ? (
             <div className="px-6 py-7 text-center sm:px-10">
               <p className="text-sm font-semibold uppercase tracking-wide text-slate-500">
                 Your score
               </p>
-              <p className="mt-2 text-4xl font-black tracking-tight text-[#174a7e]">
+              <p className="mt-2 text-4xl font-black tracking-tight text-[#006b3f]">
                 {session.result.totalScore}
                 <span className="text-2xl font-bold text-slate-400">
                   {" "}/ {session.result.maximumScore}
@@ -130,9 +154,33 @@ async function QuizAttemptContent({
               have questions about your result.
             </p>
           )}
+          {session.quiz.showFinalScore &&
+          session.result?.manualReviewCount === 0 &&
+          session.questionAttempts.some((attempt) => attempt.gradedAt) ? (
+            <section className="space-y-3 px-6 pb-3 sm:px-10" aria-labelledby="lecturer-feedback-heading">
+              <h2 id="lecturer-feedback-heading" className="text-left text-lg font-semibold">
+                Lecturer feedback
+              </h2>
+              {session.questionAttempts
+                .filter((attempt) => attempt.gradedAt)
+                .map((attempt, index) => (
+                  <article key={`${attempt.question.prompt}-${index}`} className="rounded-xl border border-slate-200 bg-slate-50 p-4 text-left">
+                    <p className="text-sm font-semibold text-slate-900">{attempt.question.prompt}</p>
+                    <p className="mt-1 text-sm text-slate-600">
+                      Score: {attempt.pointsAwarded}/{attempt.question.points}
+                    </p>
+                    {attempt.manualFeedback ? (
+                      <p className="mt-2 whitespace-pre-wrap text-sm leading-6 text-slate-700">
+                        {attempt.manualFeedback}
+                      </p>
+                    ) : null}
+                  </article>
+                ))}
+            </section>
+          ) : null}
           <Link
             href="/quizzes"
-            className="mx-6 mb-7 inline-flex rounded-xl bg-[#174a7e] px-5 py-3 text-sm font-bold text-white transition hover:bg-[#103b68] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#174a7e] sm:mx-10"
+            className="mx-6 mb-7 inline-flex rounded-xl bg-[#006b3f] px-5 py-3 text-sm font-bold text-white transition hover:bg-[#005531] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#006b3f] sm:mx-10"
           >
             Return to quizzes
           </Link>
@@ -175,12 +223,12 @@ async function QuizAttemptContent({
   }
 
   return (
-    <main className="min-h-screen bg-[#111b38] px-4 py-5 text-white sm:px-8 sm:py-8">
+    <main className="min-h-screen bg-[#00381f] px-4 py-5 text-white sm:px-8 sm:py-8">
       <Header />
       <section className="mx-auto mt-8 max-w-4xl">
         <div className="mb-6 flex flex-wrap items-end justify-between gap-3">
           <div>
-            <p className="text-xs font-bold uppercase tracking-[0.16em] text-cyan-200">
+            <p className="text-xs font-bold uppercase tracking-[0.16em] text-[#f2d879]">
               {session.quiz.courseOffering.course.code} ·{" "}
               {session.quiz.courseOffering.academicClass.code} ·{" "}
               {session.quiz.courseOffering.academicYear.code}
@@ -202,7 +250,7 @@ async function QuizAttemptContent({
           aria-valuenow={session.currentQuestionIndex + 1}
         >
           <div
-            className="h-full rounded-full bg-cyan-300 transition-[width]"
+            className="h-full rounded-full bg-[#d6ad2b] transition-[width]"
             style={{
               width: `${((session.currentQuestionIndex + 1) / order.data.length) * 100}%`,
             }}
@@ -210,7 +258,7 @@ async function QuizAttemptContent({
         </div>
         <div className="rounded-3xl border border-white/10 bg-white/[0.07] p-5 shadow-2xl backdrop-blur sm:p-8">
           <div className="rounded-2xl bg-white p-5 text-[#17213d] shadow-inner sm:p-8">
-            <p className="mb-3 text-xs font-extrabold uppercase tracking-[0.16em] text-[#45648a]">
+            <p className="mb-3 text-xs font-extrabold uppercase tracking-[0.16em] text-[#005531]">
               Your question
             </p>
             <div className="whitespace-pre-wrap text-xl font-extrabold leading-snug sm:text-2xl">
@@ -239,7 +287,7 @@ function Header() {
   return (
     <header className="flex items-center justify-between">
       <div>
-        <Link href="/" className="text-xs font-semibold tracking-wide text-cyan-200">
+        <Link href="/" className="text-xs font-semibold tracking-wide text-[#f2d879]">
           EIST CLASSROOM
         </Link>
         <p className="mt-1 text-sm text-white/65">Solo quiz challenge</p>
@@ -256,7 +304,7 @@ function Header() {
 
 function Unavailable({ message }: { message: string }) {
   return (
-    <main className="min-h-screen bg-[#111b38] px-5 py-8 text-white sm:px-8 sm:py-10">
+    <main className="min-h-screen bg-[#00381f] px-5 py-8 text-white sm:px-8 sm:py-10">
       <Header />
       <section className="mx-auto mt-8 max-w-3xl rounded-xl border border-slate-200 bg-white p-6 text-slate-900">
         <h1 className="text-lg font-semibold">Attempt unavailable</h1>

@@ -1,6 +1,10 @@
 import { NextResponse } from "next/server";
 import { getCurrentUser } from "@/lib/current-user";
-import { createPrivateDocumentDownloadUrl } from "@/lib/private-file-storage";
+import { downloadPrivateDocument } from "@/lib/private-file-storage";
+import {
+  canDownloadAssignmentSubmission,
+  canDownloadPresentationSubmission,
+} from "@/lib/private-document-access";
 import { prisma } from "@/lib/prisma";
 
 type RouteContext = { params: Promise<{ kind: string; id: string }> };
@@ -100,13 +104,10 @@ export async function GET(_request: Request, { params }: RouteContext) {
         return notFound();
       }
 
-      const downloadUrl = await createPrivateDocumentDownloadUrl(
+      return await downloadPrivateDocument(
         material.fileUrl,
         material.fileName,
       );
-      return NextResponse.redirect(downloadUrl, {
-        headers: { "Cache-Control": "private, no-store" },
-      });
     }
 
     if (kind === "submission") {
@@ -132,13 +133,8 @@ export async function GET(_request: Request, { params }: RouteContext) {
       if (!submission?.fileUrl || !submission.fileName) return notFound();
 
       const offering = submission.assignment.courseOffering;
-      const canManageAll = user.permissions.includes("assignments.manage");
-      let authorized =
-        canManageAll ||
-        (user.permissions.includes("assignments.manage.assigned") &&
-          offering.staff.some((member) => member.userId === user.id));
-
-      if (!authorized && user.permissions.includes("assignments.submit.own")) {
+      let isEnrolledInOffering = false;
+      if (user.permissions.includes("assignments.submit.own")) {
         const enrollment = await prisma.classEnrollment.findFirst({
           where: {
             studentId: submission.student.id,
@@ -148,17 +144,105 @@ export async function GET(_request: Request, { params }: RouteContext) {
           },
           select: { id: true },
         });
-        authorized = submission.student.userId === user.id && Boolean(enrollment);
+        isEnrolledInOffering = Boolean(enrollment);
       }
-      if (!authorized) return notFound();
+      if (
+        !canDownloadAssignmentSubmission({
+          userId: user.id,
+          permissions: user.permissions,
+          submissionUserId: submission.student.userId,
+          isEnrolledInOffering,
+          assignedStaffUserIds: offering.staff.map(({ userId }) => userId),
+        })
+      ) {
+        return notFound();
+      }
 
-      const downloadUrl = await createPrivateDocumentDownloadUrl(
+      return await downloadPrivateDocument(
         submission.fileUrl,
         submission.fileName,
       );
-      return NextResponse.redirect(downloadUrl, {
-        headers: { "Cache-Control": "private, no-store" },
+    }
+
+    if (kind === "presentation-submission") {
+      const entry = await prisma.presentationEntry.findUnique({
+        where: { id },
+        select: {
+          fileUrl: true,
+          fileName: true,
+          assessment: {
+            select: {
+              status: true,
+              courseOffering: {
+                select: {
+                  id: true,
+                  classId: true,
+                  academicYearId: true,
+                  course: { select: { isActive: true } },
+                  academicClass: { select: { isActive: true } },
+                  staff: { select: { userId: true } },
+                },
+              },
+            },
+          },
+          participants: {
+            where: { student: { userId: user.id } },
+            select: { studentId: true },
+            take: 1,
+          },
+        },
       });
+      if (!entry?.fileUrl || !entry.fileName) return notFound();
+
+      const offering = entry.assessment.courseOffering;
+      const hasStudentAccessPermission =
+        user.permissions.includes("presentations.view.enrolled") ||
+        user.permissions.includes("presentations.submit.own");
+      let isEnrolledInOffering = false;
+      if (hasStudentAccessPermission && entry.participants.length > 0) {
+        const student = await prisma.student.findFirst({
+          where: {
+            userId: user.id,
+            user: {
+              status: "ACTIVE",
+              userRoles: { some: { role: { name: "STUDENT" } } },
+            },
+          },
+          select: { id: true },
+        });
+        if (student) {
+          isEnrolledInOffering = Boolean(
+            await prisma.classEnrollment.findFirst({
+              where: {
+                studentId: student.id,
+                classId: offering.classId,
+                academicYearId: offering.academicYearId,
+                isActive: true,
+              },
+              select: { id: true },
+            }),
+          );
+        }
+      }
+
+      const studentCanSeePublishedEntry =
+        ["PUBLISHED", "CLOSED"].includes(entry.assessment.status);
+      if (
+        !offering.course.isActive ||
+        !offering.academicClass.isActive ||
+        !canDownloadPresentationSubmission({
+          userId: user.id,
+          permissions: user.permissions,
+          isParticipant:
+            studentCanSeePublishedEntry && entry.participants.length > 0,
+          isEnrolledInOffering,
+          assignedStaffUserIds: offering.staff.map(({ userId }) => userId),
+        })
+      ) {
+        return notFound();
+      }
+
+      return await downloadPrivateDocument(entry.fileUrl, entry.fileName);
     }
   } catch (error) {
     console.error("Private document download failed:", error);

@@ -65,7 +65,7 @@ export function ForgotPasswordForm() {
       <button
         type="submit"
         disabled={isSubmitting}
-        className="w-full rounded-lg bg-[#174a7e] px-4 py-3 text-sm font-semibold text-white hover:bg-[#103b68] disabled:opacity-60"
+        className="w-full rounded-lg bg-[#006b3f] px-4 py-3 text-sm font-semibold text-white hover:bg-[#005531] disabled:opacity-60"
       >
         {isSubmitting ? "Sending..." : "Send reset link"}
       </button>

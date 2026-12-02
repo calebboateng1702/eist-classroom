@@ -41,6 +41,8 @@ yarn-error.log*
 *.tsbuildinfo
 next-env.d.ts
 
+*.backup
+
 /generated/prisma
 /.adal/skills/
 /.aider-desk/skills/

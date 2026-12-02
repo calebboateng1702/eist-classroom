@@ -8,6 +8,13 @@ import { getCurrentUser } from "@/lib/current-user";
 import { prisma } from "@/lib/prisma";
 import { checkRateLimit, rateLimitMessage } from "@/lib/rate-limit";
 import { getRequestAuditContext } from "@/lib/request-audit-context";
+import {
+  canManageAttendance,
+  isDuplicateAttendanceError,
+  isQrAttendanceWindowValid,
+  isStudentEnrolledForOffering,
+  isValidManualAttendanceReason,
+} from "@/lib/attendance-policy";
 
 export type AttendanceActionState = {
   error?: string;
@@ -60,7 +67,10 @@ const recordSchema = z.object({
   sessionId: uuidSchema,
   studentId: uuidSchema,
   status: z.enum(attendanceStatuses),
-  reason: z.string().trim().min(3, "Enter a reason for the manual attendance record.").max(500),
+  reason: z
+    .string()
+    .trim()
+    .refine(isValidManualAttendanceReason, "Enter a reason for the manual attendance record."),
 });
 
 const sessionIdSchema = uuidSchema;
@@ -92,14 +102,18 @@ async function getStaffActor(courseOfferingId: string) {
   if (user.permissions.includes("attendance.manage")) {
     return user;
   }
-
   if (!user.permissions.includes("attendance.record")) {
     throw new AttendanceActionError(
       "You do not have permission to manage attendance.",
     );
   }
 
-  await assertOfferingAssignment(user.id, courseOfferingId);
+  const assigned = await assertOfferingAssignment(user.id, courseOfferingId);
+  if (!canManageAttendance(user.permissions, assigned)) {
+    throw new AttendanceActionError(
+      "You can only manage attendance for your assigned course offerings.",
+    );
+  }
   return user;
 }
 
@@ -114,11 +128,7 @@ async function assertOfferingAssignment(userId: string, courseOfferingId: string
     select: { id: true },
   });
 
-  if (!assignment) {
-    throw new AttendanceActionError(
-      "You can only manage attendance for your assigned course offerings.",
-    );
-  }
+  return Boolean(assignment);
 }
 
 async function getSessionManager(sessionId: string) {
@@ -159,7 +169,12 @@ async function getSessionManager(sessionId: string) {
   }
 
   if (!user.permissions.includes("attendance.manage")) {
-    await assertOfferingAssignment(user.id, session.courseOfferingId);
+    const assigned = await assertOfferingAssignment(user.id, session.courseOfferingId);
+    if (!canManageAttendance(user.permissions, assigned)) {
+      throw new AttendanceActionError(
+        "You can only manage attendance for your assigned course offerings.",
+      );
+    }
   }
   return { user, session };
 }
@@ -170,7 +185,7 @@ function actionError(error: unknown): AttendanceActionState {
   }
 
   if (error instanceof Prisma.PrismaClientKnownRequestError) {
-    if (error.code === "P2002") {
+    if (isDuplicateAttendanceError(error)) {
       return {
         error: "Attendance was already recorded. Refresh to see the latest record.",
       };
@@ -317,9 +332,7 @@ export async function recordManualAttendance(
       const enrollment = await transaction.classEnrollment.findFirst({
         where: {
           studentId: parsed.data.studentId,
-          classId: session.classId,
           academicYearId: session.courseOffering.academicYearId,
-          isActive: true,
           student: {
             user: {
               status: "ACTIVE",
@@ -327,10 +340,15 @@ export async function recordManualAttendance(
             },
           },
         },
-        select: { id: true },
+        select: { classId: true, academicYearId: true, isActive: true },
       });
 
-      if (!enrollment) {
+      if (
+        !isStudentEnrolledForOffering(enrollment, {
+          classId: session.classId,
+          academicYearId: session.courseOffering.academicYearId,
+        })
+      ) {
         throw new AttendanceActionError(
           "This student is not actively enrolled in the session's class and academic year.",
         );
@@ -648,11 +666,16 @@ export async function submitQrAttendance(tokenValue: string): Promise<Attendance
 
       if (
         !qrToken ||
-        qrToken.revokedAt ||
-        qrToken.expiresAt <= now ||
-        !qrToken.session.isOpen ||
-        qrToken.session.startsAt > now ||
-        qrToken.session.endsAt <= now
+        !isQrAttendanceWindowValid(
+          {
+            expiresAt: qrToken.expiresAt,
+            revokedAt: qrToken.revokedAt,
+            sessionOpen: qrToken.session.isOpen,
+            startsAt: qrToken.session.startsAt,
+            endsAt: qrToken.session.endsAt,
+          },
+          now,
+        )
       ) {
         throw new AttendanceActionError(
           "This QR code is expired, revoked, or outside its attendance window.",
@@ -678,14 +701,17 @@ export async function submitQrAttendance(tokenValue: string): Promise<Attendance
       const enrollment = await transaction.classEnrollment.findFirst({
         where: {
           studentId: student.id,
-          classId: qrToken.session.courseOffering.classId,
           academicYearId: qrToken.session.courseOffering.academicYearId,
-          isActive: true,
         },
-        select: { id: true },
+        select: { classId: true, academicYearId: true, isActive: true },
       });
 
-      if (!enrollment) {
+      if (
+        !isStudentEnrolledForOffering(enrollment, {
+          classId: qrToken.session.courseOffering.classId,
+          academicYearId: qrToken.session.courseOffering.academicYearId,
+        })
+      ) {
         throw new AttendanceActionError(
           "You are not enrolled in this class for the session's academic year.",
         );

@@ -169,7 +169,7 @@ async function TimetableContent() {
         Overview
       </Link>
       <header className="mt-6 flex items-start gap-4">
-        <span className="flex size-11 shrink-0 items-center justify-center rounded-xl bg-[#102a43] text-white">
+        <span className="flex size-11 shrink-0 items-center justify-center rounded-xl bg-[#004b2b] text-white">
           <CalendarDays size={22} aria-hidden="true" />
         </span>
         <div>

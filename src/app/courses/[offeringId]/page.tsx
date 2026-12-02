@@ -4,6 +4,7 @@ import {
   ExternalLink,
   FileText,
   Megaphone,
+  MessagesSquare,
 } from "lucide-react";
 import type { LucideIcon } from "lucide-react";
 import Link from "next/link";
@@ -244,7 +245,7 @@ async function CourseDetailsContent({ params }: CourseDetailsProps) {
     <main className="workspace-page mx-auto min-h-screen max-w-6xl px-5 py-8 text-slate-900 sm:px-8 sm:py-10">
       <WorkspaceHeader subtitle="Course details" />
 
-      <header className="mt-5 rounded-2xl bg-[#102a43] p-6 text-white shadow-[0_24px_70px_-34px_rgba(16,42,67,0.72)] ring-1 ring-white/10 sm:p-8">
+      <header className="mt-5 rounded-2xl bg-[#004b2b] p-6 text-white shadow-[0_24px_70px_-34px_rgba(16,42,67,0.72)] ring-1 ring-white/10 sm:p-8">
         <p className="text-xs font-semibold tracking-wide text-blue-200">
           {offering.course.code}
         </p>
@@ -492,6 +493,17 @@ async function CourseDetailsContent({ params }: CourseDetailsProps) {
               </p>
             </li>
           ))}
+        </ActivitySection>
+
+        <ActivitySection
+          icon={MessagesSquare}
+          title="Course forum"
+          href={`/courses/${offering.id}/forum`}
+          emptyText="Join course discussions and live chat with your classmates."
+          limitReached={false}
+          hasItems={false}
+        >
+          {null}
         </ActivitySection>
       </div>
     </main>

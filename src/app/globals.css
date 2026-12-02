@@ -2,17 +2,29 @@
 
 :root {
   color-scheme: light;
-  --background: #f4f7fb;
+  --background: #f8faf7;
   --foreground: #152238;
   --surface: #ffffff;
   --muted: #64748b;
-  --brand: #174a7e;
-  --brand-deep: #102a43;
+  --brand: #006b3f;
+  --brand-deep: #004b2b;
+  --brand-accent: #d6ad2b;
 }
 
 @theme inline {
   --color-background: var(--background);
   --color-foreground: var(--foreground);
+  --color-blue-50: #eff8f2;
+  --color-blue-100: #dcefe2;
+  --color-blue-200: #b9dfc5;
+  --color-blue-300: #8fc9a3;
+  --color-blue-400: #5aaa7a;
+  --color-blue-500: #278956;
+  --color-blue-600: #006b3f;
+  --color-blue-700: #005531;
+  --color-blue-800: #004626;
+  --color-blue-900: #00381f;
+  --color-blue-950: #002815;
   --font-sans: "Inter", "Segoe UI", "Helvetica Neue", Arial, sans-serif;
 }
 
@@ -33,12 +45,12 @@ body {
 }
 
 ::selection {
-  background: #dbeafe;
-  color: #102a43;
+  background: #f5edcf;
+  color: #004b2b;
 }
 
 :focus-visible {
-  outline: 2px solid #2563eb;
+  outline: 2px solid var(--brand);
   outline-offset: 3px;
 }
 
@@ -53,12 +65,39 @@ body {
   }
 }
 
+.portal-banner {
+  background-color: #00381f;
+  background-image:
+    linear-gradient(90deg, rgb(0 42 23 / 74%), rgb(0 45 26 / 46%)),
+    radial-gradient(ellipse at 69% 125%, #172d22 0 13%, transparent 13.5%),
+    radial-gradient(ellipse at 51% 125%, #1a3325 0 17%, transparent 17.5%),
+    radial-gradient(ellipse at 92% 120%, #10281d 0 15%, transparent 15.5%),
+    linear-gradient(115deg, #163522, #334338 48%, #0c2e1d);
+  background-position: center;
+  background-size: cover;
+}
+
+.dashboard-sidebar-nav {
+  scrollbar-width: thin;
+  scrollbar-color: #9ab9a5 transparent;
+  -webkit-overflow-scrolling: touch;
+}
+
+.dashboard-sidebar-nav::-webkit-scrollbar {
+  width: 6px;
+}
+
+.dashboard-sidebar-nav::-webkit-scrollbar-thumb {
+  border-radius: 999px;
+  background: #9ab9a5;
+}
+
 .workspace-page {
   position: relative;
   isolation: isolate;
   background:
-    radial-gradient(ellipse at 92% 3%, rgb(219 234 254 / 48%), transparent 29%),
-    #f4f7fb;
+    radial-gradient(ellipse at 92% 3%, rgb(214 173 43 / 10%), transparent 29%),
+    #f8faf7;
 }
 
 .workspace-page .workspace-header {
@@ -67,6 +106,7 @@ body {
   margin-bottom: 1.75rem;
   padding: 0.9rem 1.1rem 0.7rem;
   border: 1px solid rgb(226 232 240 / 85%);
+  border-top: 2px solid color-mix(in srgb, var(--brand-accent) 72%, white);
   border-radius: 1.15rem;
   background: rgb(255 255 255 / 84%);
   box-shadow: 0 8px 26px -22px rgb(15 23 42 / 35%);
@@ -139,7 +179,7 @@ body {
 }
 
 .workspace-navigation a:focus-visible {
-  background: #eff6ff;
+  background: #eff8f2;
 }
 
 @media (max-width: 640px) {

@@ -5,7 +5,13 @@ export type CalendarEvent = {
   id: string;
   title: string;
   description: string;
-  kind: "meeting" | "attendance" | "assignment" | "quiz" | "announcement";
+  kind:
+    | "meeting"
+    | "attendance"
+    | "assignment"
+    | "quiz"
+    | "announcement"
+    | "presentation";
   startsAt: Date;
   endsAt?: Date | null;
   href: string;
@@ -50,6 +56,13 @@ export function canAccessCalendar(user: CalendarAccess) {
     "announcements.view.targeted",
     "reports.view.all",
     "reports.view.assigned",
+    "presentations.manage",
+    "presentations.manage.assigned",
+    "presentations.view.assigned",
+    "presentations.view.enrolled",
+    "presentations.submit.own",
+    "presentations.grade.assigned",
+    "presentations.results.own",
   ].some((permission) => permissions.has(permission));
 }
 
@@ -67,6 +80,7 @@ export async function getCalendarEvents(
     "quizzes.manage",
     "announcements.manage",
     "reports.view.all",
+    "presentations.manage",
   ].some((permission) => permissions.has(permission));
   const isStudent =
     user.roles.includes("STUDENT") &&
@@ -80,6 +94,9 @@ export async function getCalendarEvents(
     "quizzes.manage.assigned",
     "announcements.manage.assigned",
     "reports.view.assigned",
+    "presentations.manage.assigned",
+    "presentations.view.assigned",
+    "presentations.grade.assigned",
   ].some((permission) => permissions.has(permission));
   const canViewAnnouncements = [
     "announcements.manage",
@@ -94,6 +111,7 @@ export async function getCalendarEvents(
     courseTitle: string;
   };
   let offerings: Offering[] = [];
+  let studentId: string | null = null;
 
   if (isStudent) {
     const student = await prisma.student.findFirst({
@@ -105,12 +123,14 @@ export async function getCalendarEvents(
         },
       },
       select: {
+        id: true,
         enrollments: {
           where: { isActive: true },
           select: { classId: true, academicYearId: true },
         },
       },
     });
+    studentId = student?.id ?? null;
     const enrollments = student?.enrollments ?? [];
     if (enrollments.length) {
       const results = await prisma.courseOffering.findMany({
@@ -171,7 +191,7 @@ export async function getCalendarEvents(
       : []),
   ];
   const now = new Date();
-  const [sessions, assignments, quizzes, announcements] = await Promise.all([
+  const [sessions, assignments, quizzes, announcements, presentations] = await Promise.all([
     offeringIds.length
       ? prisma.attendanceSession.findMany({
           where: {
@@ -247,6 +267,40 @@ export async function getCalendarEvents(
             courseOfferingId: true,
           },
           orderBy: { publishedAt: "asc" },
+          take: 200,
+        })
+      : [],
+    offeringIds.length
+      ? prisma.presentationEntry.findMany({
+          where: {
+            OR: [
+              { scheduledAt: { gte: from, lte: until } },
+              { submissionDueAt: { gte: from, lte: until } },
+            ],
+            assessment: {
+              status: "PUBLISHED",
+              courseOfferingId: { in: offeringIds },
+            },
+            ...(isStudent
+              ? { participants: { some: { studentId: studentId ?? "" } } }
+              : {}),
+          },
+          select: {
+            id: true,
+            title: true,
+            topic: true,
+            location: true,
+            scheduledAt: true,
+            submissionDueAt: true,
+            durationMinutes: true,
+            assessment: {
+              select: {
+                title: true,
+                courseOfferingId: true,
+              },
+            },
+          },
+          orderBy: { scheduledAt: "asc" },
           take: 200,
         })
       : [],
@@ -374,6 +428,47 @@ export async function getCalendarEvents(
         href: "/announcements",
         course: offering?.courseCode ?? "Institution",
       };
+    }),
+    ...presentations.flatMap((entry) => {
+      const offering = offeringById.get(entry.assessment.courseOfferingId);
+      if (!offering) return [];
+      const presentationDescription = [
+        entry.assessment.title,
+        entry.topic,
+        entry.location,
+      ]
+        .filter(Boolean)
+        .join(" · ");
+      return [
+        ...(entry.scheduledAt && entry.scheduledAt >= from && entry.scheduledAt <= until
+          ? [{
+              id: `presentation-${entry.id}`,
+              title: entry.title,
+              description: presentationDescription,
+              kind: "presentation" as const,
+              startsAt: entry.scheduledAt,
+              endsAt: entry.durationMinutes
+                ? new Date(entry.scheduledAt.getTime() + entry.durationMinutes * 60_000)
+                : null,
+              href: "/presentations",
+              course: offering.courseCode,
+            }]
+          : []),
+        ...(entry.submissionDueAt &&
+        entry.submissionDueAt >= from &&
+        entry.submissionDueAt <= until
+          ? [{
+              id: `presentation-deadline-${entry.id}`,
+              title: `Submission deadline: ${entry.title}`,
+              description: `${entry.assessment.title} · supporting materials due`,
+              kind: "presentation" as const,
+              startsAt: entry.submissionDueAt,
+              endsAt: null,
+              href: "/presentations",
+              course: offering.courseCode,
+            }]
+          : []),
+      ];
     }),
   ].sort((a, b) => a.startsAt.getTime() - b.startsAt.getTime());
 }

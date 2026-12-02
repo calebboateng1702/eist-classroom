@@ -104,7 +104,7 @@ export function CreateAnnouncementForm({
           <button
             type="submit"
             disabled={isPending}
-            className="rounded-lg bg-[#174a7e] px-4 py-2.5 text-sm font-semibold text-white hover:bg-[#103b68] disabled:cursor-wait disabled:opacity-60"
+            className="rounded-lg bg-[#006b3f] px-4 py-2.5 text-sm font-semibold text-white hover:bg-[#005531] disabled:cursor-wait disabled:opacity-60"
           >
             {isPending ? "Saving..." : "Save draft"}
           </button>

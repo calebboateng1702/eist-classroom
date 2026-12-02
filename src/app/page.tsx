@@ -4,19 +4,37 @@ import {
   BookOpen,
   CalendarCheck,
   CalendarDays,
+  ClipboardCheck,
   ClipboardList,
   FileText,
   GraduationCap,
   LayoutDashboard,
+  Menu,
+  Megaphone,
+  Presentation,
   Settings2,
   ShieldCheck,
+  Users,
+  type LucideIcon,
 } from "lucide-react";
 import Link from "next/link";
 import { redirect } from "next/navigation";
 import { Suspense } from "react";
 import { SignOutButton } from "@/app/sign-out-button";
+import {
+  canAccessCalendar,
+  getCalendarEvents,
+} from "@/lib/calendar-events";
 import { getCurrentUser } from "@/lib/current-user";
 import { prisma } from "@/lib/prisma";
+
+type DashboardLink = {
+  href: string;
+  label: string;
+  description: string;
+  icon: LucideIcon;
+  enabled: boolean;
+};
 
 export default function Home() {
   return (
@@ -28,11 +46,20 @@ export default function Home() {
 
 async function AuthenticatedHome() {
   const user = await getCurrentUser();
+  if (!user) redirect("/login");
 
-  if (!user) {
-    redirect("/login");
-  }
-  const [unreadNotifications, recentNotifications] = await Promise.all([
+  const now = new Date();
+  const upcomingPresentationsPromise = canAccessCalendar(user)
+    ? getCalendarEvents(
+        user,
+        now,
+        new Date(now.getTime() + 14 * 24 * 60 * 60 * 1000),
+      ).then((events) =>
+        events.filter((event) => event.kind === "presentation").slice(0, 5),
+      )
+    : Promise.resolve([]);
+  const [unreadNotifications, recentNotifications, upcomingPresentations] =
+    await Promise.all([
     prisma.notification.count({
       where: { userId: user.id, readAt: null },
     }),
@@ -47,269 +74,290 @@ async function AuthenticatedHome() {
         createdAt: true,
       },
       orderBy: { createdAt: "desc" },
-      take: 4,
+      take: 3,
     }),
+    upcomingPresentationsPromise,
   ]);
+  const has = (...permissions: string[]) =>
+    permissions.some((permission) => user.permissions.includes(permission));
 
-  const displayName = `${user.firstName} ${user.lastName}`.trim();
-  const roleNames = user.roles.map((role) =>
-    role.replaceAll("_", " ").toLowerCase(),
-  );
-  const canUseAttendance = [
-    "attendance.manage",
-    "attendance.record",
-    "attendance.view.all",
-    "attendance.view.assigned",
-    "attendance.view.own",
-  ].some((permission) => user.permissions.includes(permission));
-  const canUseAssignments = [
-    "assignments.manage",
-    "assignments.manage.assigned",
-    "assignments.submit.own",
-  ].some((permission) => user.permissions.includes(permission));
-  const canUseQuizzes = [
-    "quizzes.manage",
-    "quizzes.manage.assigned",
-    "quizzes.take.own",
-  ].some((permission) => user.permissions.includes(permission));
-  const canUseMaterials = [
-    "materials.manage",
-    "materials.manage.assigned",
-    "materials.view.assigned",
-    "materials.view.enrolled",
-  ].some((permission) => user.permissions.includes(permission));
-  const canViewReports = [
-    "reports.view.all",
-    "reports.view.assigned",
-    "reports.view.own",
-  ].some((permission) => user.permissions.includes(permission));
-  const canViewAnnouncements = [
-    "announcements.manage",
-    "announcements.manage.assigned",
-    "announcements.view.targeted",
-  ].some((permission) => user.permissions.includes(permission));
-  const canViewCourses = [
-    "courses.manage",
-    "courses.view.assigned",
-    "courses.view.enrolled",
-  ].some((permission) => user.permissions.includes(permission));
-  const canViewTimetable = [
-    "academic.manage",
-    "courses.manage",
-    "courses.view.assigned",
-    "courses.view.enrolled",
-    "attendance.view.all",
-    "attendance.view.assigned",
-    "attendance.view.own",
-  ].some((permission) => user.permissions.includes(permission));
-  const canViewCalendar = [
-    "courses.manage",
-    "courses.view.assigned",
-    "courses.view.enrolled",
-    "attendance.manage",
-    "attendance.record",
-    "attendance.view.all",
-    "attendance.view.assigned",
-    "attendance.view.own",
-    "assignments.manage",
-    "assignments.manage.assigned",
-    "assignments.submit.own",
-    "quizzes.manage",
-    "quizzes.manage.assigned",
-    "quizzes.take.own",
-    "announcements.manage",
-    "announcements.manage.assigned",
-    "announcements.view.targeted",
-    "reports.view.all",
-    "reports.view.assigned",
-  ].some((permission) => user.permissions.includes(permission));
-  const mobileQuickLinks = [
-    { href: "/courses", label: "Courses", enabled: canViewCourses },
-    { href: "/attendance", label: "Attendance", enabled: canUseAttendance },
-    { href: "/calendar", label: "Calendar", enabled: canViewCalendar },
-    { href: "/timetable", label: "Timetable", enabled: canViewTimetable },
-    { href: "/assignments", label: "Assignments", enabled: canUseAssignments },
-    { href: "/quizzes", label: "Quizzes", enabled: canUseQuizzes },
-    { href: "/materials", label: "Materials", enabled: canUseMaterials },
-    { href: "/reports", label: "Reports", enabled: canViewReports },
-    { href: "/announcements", label: "Announcements", enabled: canViewAnnouncements },
+  const featureLinks: DashboardLink[] = [
+    {
+      href: "/courses",
+      label: "Courses",
+      description: "Explore your course offerings and course information.",
+      icon: BookOpen,
+      enabled: has("courses.manage", "courses.view.assigned", "courses.view.enrolled"),
+    },
+    {
+      href: "/attendance",
+      label: "Attendance",
+      description: "View attendance sessions and manage course check-ins.",
+      icon: CalendarCheck,
+      enabled: has(
+        "attendance.manage",
+        "attendance.record",
+        "attendance.view.all",
+        "attendance.view.assigned",
+        "attendance.view.own",
+      ),
+    },
+    {
+      href: "/assignments",
+      label: "Assignments",
+      description: "Create, submit, and review course assignments.",
+      icon: ClipboardList,
+      enabled: has(
+        "assignments.manage",
+        "assignments.manage.assigned",
+        "assignments.submit.own",
+      ),
+    },
+    {
+      href: "/quizzes",
+      label: "Quizzes",
+      description: "Create, take, and review timed course quizzes.",
+      icon: ClipboardCheck,
+      enabled: has(
+        "quizzes.manage",
+        "quizzes.manage.assigned",
+        "quizzes.take.own",
+        "quizzes.results.own",
+        "quizzes.results.assigned",
+        "quizzes.results.all",
+      ),
+    },
+    {
+      href: "/presentations",
+      label: "Presentations",
+      description: "Manage presentation assessments and view your assignments.",
+      icon: Presentation,
+      enabled: has(
+        "presentations.manage",
+        "presentations.manage.assigned",
+        "presentations.view.assigned",
+        "presentations.view.enrolled",
+        "presentations.submit.own",
+        "presentations.grade.assigned",
+        "presentations.results.own",
+      ),
+    },
+    {
+      href: "/materials",
+      label: "Learning materials",
+      description: "Share and access resources for your courses.",
+      icon: FileText,
+      enabled: has(
+        "materials.manage",
+        "materials.manage.assigned",
+        "materials.view.assigned",
+        "materials.view.enrolled",
+      ),
+    },
+    {
+      href: "/calendar",
+      label: "Calendar",
+      description: "Keep track of classes, assessments, and course activity.",
+      icon: CalendarDays,
+      enabled: has(
+        "courses.manage",
+        "courses.view.assigned",
+        "courses.view.enrolled",
+        "attendance.manage",
+        "attendance.record",
+        "attendance.view.all",
+        "attendance.view.assigned",
+        "attendance.view.own",
+        "assignments.manage",
+        "assignments.manage.assigned",
+        "assignments.submit.own",
+        "quizzes.manage",
+        "quizzes.manage.assigned",
+        "quizzes.take.own",
+        "presentations.manage",
+        "presentations.manage.assigned",
+        "presentations.view.assigned",
+        "presentations.view.enrolled",
+        "presentations.submit.own",
+        "presentations.grade.assigned",
+        "presentations.results.own",
+        "announcements.manage",
+        "announcements.manage.assigned",
+        "announcements.view.targeted",
+        "reports.view.all",
+        "reports.view.assigned",
+      ),
+    },
+    {
+      href: "/timetable",
+      label: "Lectures timetable",
+      description: "View the weekly timetable for your current semester.",
+      icon: CalendarDays,
+      enabled: has(
+        "academic.manage",
+        "courses.manage",
+        "courses.view.assigned",
+        "courses.view.enrolled",
+        "attendance.view.all",
+        "attendance.view.assigned",
+        "attendance.view.own",
+      ),
+    },
+    {
+      href: "/reports",
+      label: "Reports",
+      description: "Review learning and course activity reports.",
+      icon: ClipboardList,
+      enabled: has("reports.view.all", "reports.view.assigned", "reports.view.own"),
+    },
+    {
+      href: "/analytics",
+      label: "Academic analytics",
+      description: "Review role-scoped attendance and assessment summaries.",
+      icon: ClipboardList,
+      enabled: has("analytics.view.all", "analytics.view.assigned", "analytics.view.own"),
+    },
+    {
+      href: "/feedback",
+      label: "Course feedback",
+      description: "Share course feedback or respond within your teaching scope.",
+      icon: Megaphone,
+      enabled: has(
+        "feedback.manage",
+        "feedback.manage.assigned",
+        "feedback.submit.own",
+        "feedback.view.assigned",
+        "feedback.view.own",
+      ),
+    },
+    {
+      href: "/announcements",
+      label: "Announcements",
+      description: "Read and share updates for your classroom.",
+      icon: Megaphone,
+      enabled: has(
+        "announcements.manage",
+        "announcements.manage.assigned",
+        "announcements.view.targeted",
+      ),
+    },
+    {
+      href: "/notifications",
+      label: "Notifications",
+      description:
+        unreadNotifications > 0
+          ? `${unreadNotifications} unread update${unreadNotifications === 1 ? "" : "s"} in your inbox.`
+          : "View your classroom updates and activity.",
+      icon: Bell,
+      enabled: true,
+    },
     {
       href: "/admin/academics",
       label: "Academic management",
-      enabled: user.permissions.includes("academic.manage"),
+      description: "Manage academic years, classes, and course offerings.",
+      icon: Settings2,
+      enabled: has("academic.manage"),
     },
     {
       href: "/admin/users",
-      label: "Account provisioning",
-      enabled: user.permissions.includes("users.manage"),
+      label: "User accounts",
+      description: "Provision and manage classroom accounts.",
+      icon: Users,
+      enabled: has("users.manage"),
     },
-  ].filter((link) => link.enabled);
+  ];
+  const visibleLinks = featureLinks.filter(({ enabled }) => enabled);
+  const displayName = `${user.firstName} ${user.lastName}`.trim();
+  const initials = `${user.firstName.slice(0, 1)}${user.lastName.slice(0, 1)}`.toUpperCase();
+  const roles = user.roles.map((role) => role.replaceAll("_", " ").toLowerCase());
 
   return (
-    <div className="min-h-screen bg-[radial-gradient(ellipse_at_top_right,_rgba(219,234,254,0.48),_transparent_34%),#f4f7fb] text-slate-900">
-      <aside className="fixed inset-y-0 left-0 hidden w-64 flex-col overflow-y-auto border-r border-slate-200/80 bg-white/90 px-5 py-6 shadow-[8px_0_32px_-28px_rgba(15,23,42,0.24)] backdrop-blur-xl lg:flex">
-        <Link href="/" className="flex items-center gap-3" aria-label="EIST Classroom home">
-          <span className="flex size-11 items-center justify-center rounded-2xl bg-gradient-to-br from-[#174a7e] to-[#102a43] text-white shadow-lg shadow-blue-950/15">
-            <GraduationCap size={23} aria-hidden="true" />
+    <div className="min-h-screen bg-[#f1f4f7] text-slate-900">
+      <aside className="fixed inset-y-0 left-0 z-30 hidden w-[276px] flex-col overflow-hidden border-r border-slate-200 bg-white lg:flex">
+        <Link
+          href="/"
+          className="flex h-20 shrink-0 items-center gap-3 border-b border-[#d6ad2b] bg-[#004b2b] px-7 text-white"
+          aria-label="EIST Classroom dashboard"
+        >
+          <span className="flex size-9 items-center justify-center text-[#f2d879]">
+            <GraduationCap size={29} strokeWidth={1.8} aria-hidden="true" />
           </span>
-          <span>
-            <span className="block text-sm font-bold tracking-wide">EIST</span>
-            <span className="block text-xs text-slate-500">CLASSROOM</span>
-          </span>
+          <span className="text-sm font-bold tracking-wide">EIST CLASSROOM</span>
         </Link>
 
-        <p className="mb-3 mt-10 px-3 text-[11px] font-semibold uppercase tracking-[0.16em] text-slate-400">
-          Workspace
+        <p className="px-6 pb-3 pt-5 text-[11px] font-bold uppercase tracking-[0.12em] text-slate-400">
+          Navigation
         </p>
-        <nav aria-label="Main navigation">
+        <nav
+          aria-label="Main navigation"
+          className="dashboard-sidebar-nav min-h-0 flex-1 space-y-1 overflow-y-auto overscroll-y-contain pb-3"
+        >
           <Link
             href="/"
             aria-current="page"
-            className="flex items-center gap-3 rounded-xl bg-blue-50 px-3 py-2.5 text-sm font-semibold text-[#174a7e] shadow-sm shadow-blue-900/5"
+            className="flex h-[52px] items-center gap-3 border-r-[4px] border-[#006b3f] bg-[#dcf2e3] px-6 text-sm font-semibold text-[#006b3f]"
           >
-            <LayoutDashboard size={18} aria-hidden="true" />
-            Overview
+            <LayoutDashboard size={19} aria-hidden="true" />
+            Dashboard
           </Link>
-          <Link
-            href="/notifications"
-            className="mt-1 flex items-center justify-between rounded-xl px-3 py-2.5 text-sm text-slate-600 transition hover:bg-slate-50 hover:text-slate-900"
-          >
-            <span className="flex items-center gap-3">
-              <Bell size={18} aria-hidden="true" />
-              Notifications
-            </span>
-            {unreadNotifications > 0 ? (
-              <span className="rounded-full bg-blue-100 px-2 py-0.5 text-[10px] font-semibold text-blue-800">
-                {unreadNotifications > 99 ? "99+" : unreadNotifications}
-              </span>
-            ) : null}
-          </Link>
-          <Link
-            href="/settings"
-            className="mt-1 flex items-center gap-3 rounded-xl px-3 py-2.5 text-sm text-slate-600 transition hover:bg-slate-50 hover:text-slate-900"
-          >
-            <Settings2 size={18} aria-hidden="true" />
-            Account settings
-          </Link>
-          {user.permissions.includes("academic.manage") ? (
+          {visibleLinks.map(({ href, label, icon: Icon }) => (
             <Link
-              href="/admin/academics"
-              className="mt-1 flex items-center gap-3 rounded-lg px-3 py-2.5 text-sm text-slate-600 transition hover:bg-slate-50 hover:text-slate-900"
+              key={href}
+              href={href}
+              className="flex min-h-[50px] items-center gap-3 px-6 text-sm text-slate-800 transition hover:bg-[#eff8f2] hover:text-[#005531]"
             >
-              <Settings2 size={18} aria-hidden="true" />
-              Academic management
+              <Icon size={18} strokeWidth={1.9} aria-hidden="true" />
+              <span>{label}</span>
+              {href === "/notifications" && unreadNotifications > 0 ? (
+                <span className="ml-auto rounded-full bg-[#006b3f] px-2 py-0.5 text-[10px] font-semibold text-white">
+                  {unreadNotifications > 99 ? "99+" : unreadNotifications}
+                </span>
+              ) : null}
             </Link>
-          ) : null}
-          {user.permissions.includes("users.manage") ? (
-            <Link
-              href="/admin/users"
-              className="mt-1 flex items-center gap-3 rounded-lg px-3 py-2.5 text-sm text-slate-600 transition hover:bg-slate-50 hover:text-slate-900"
-            >
-              <Settings2 size={18} aria-hidden="true" />
-              Account provisioning
-            </Link>
-          ) : null}
-          {canUseAttendance ? (
-            <Link
-              href="/attendance"
-              className="mt-1 flex items-center gap-3 rounded-lg px-3 py-2.5 text-sm text-slate-600 transition hover:bg-slate-50 hover:text-slate-900"
-            >
-              <CalendarCheck size={18} aria-hidden="true" />
-              Attendance
-            </Link>
-          ) : null}
-          {canViewCalendar ? (
-            <Link
-              href="/calendar"
-              className="mt-1 flex items-center gap-3 rounded-lg px-3 py-2.5 text-sm text-slate-600 transition hover:bg-slate-50 hover:text-slate-900"
-            >
-              <CalendarDays size={18} aria-hidden="true" />
-              Calendar
-            </Link>
-          ) : null}
-          {canViewTimetable ? (
-            <Link
-              href="/timetable"
-              className="mt-1 flex items-center gap-3 rounded-lg px-3 py-2.5 text-sm text-slate-600 transition hover:bg-slate-50 hover:text-slate-900"
-            >
-              <CalendarDays size={18} aria-hidden="true" />
-              Weekly timetable
-            </Link>
-          ) : null}
-          {canViewCourses ? (
-            <Link
-              href="/courses"
-              className="mt-1 flex items-center gap-3 rounded-lg px-3 py-2.5 text-sm text-slate-600 transition hover:bg-slate-50 hover:text-slate-900"
-            >
-              <BookOpen size={18} aria-hidden="true" />
-              Courses
-            </Link>
-          ) : null}
-          {canUseAssignments ? (
-            <Link
-              href="/assignments"
-              className="mt-1 flex items-center gap-3 rounded-lg px-3 py-2.5 text-sm text-slate-600 transition hover:bg-slate-50 hover:text-slate-900"
-            >
-              <ClipboardList size={18} aria-hidden="true" />
-              Assignments
-            </Link>
-          ) : null}
-          {canUseQuizzes ? (
-            <Link
-              href="/quizzes"
-              className="mt-1 flex items-center gap-3 rounded-lg px-3 py-2.5 text-sm text-slate-600 transition hover:bg-slate-50 hover:text-slate-900"
-            >
-              <ClipboardList size={18} aria-hidden="true" />
-              Quizzes
-            </Link>
-          ) : null}
-          {canUseMaterials ? (
-            <Link
-              href="/materials"
-              className="mt-1 flex items-center gap-3 rounded-lg px-3 py-2.5 text-sm text-slate-600 transition hover:bg-slate-50 hover:text-slate-900"
-            >
-              <FileText size={18} aria-hidden="true" />
-              Learning materials
-            </Link>
-          ) : null}
-          {canViewReports ? (
-            <Link
-              href="/reports"
-              className="mt-1 flex items-center gap-3 rounded-lg px-3 py-2.5 text-sm text-slate-600 transition hover:bg-slate-50 hover:text-slate-900"
-            >
-              <ClipboardList size={18} aria-hidden="true" />
-              Reports
-            </Link>
-          ) : null}
-          {canViewAnnouncements ? (
-            <Link
-              href="/announcements"
-              className="mt-1 flex items-center gap-3 rounded-lg px-3 py-2.5 text-sm text-slate-600 transition hover:bg-slate-50 hover:text-slate-900"
-            >
-              <FileText size={18} aria-hidden="true" />
-              Announcements
-            </Link>
-          ) : null}
+          ))}
         </nav>
-
-        <div className="mt-auto rounded-2xl border border-slate-200/80 bg-gradient-to-br from-slate-50 to-blue-50/60 p-4">
-          <div className="mb-2 flex items-center gap-2 text-xs font-semibold text-slate-700">
-            <ShieldCheck size={16} className="text-emerald-700" aria-hidden="true" />
-            Protected workspace
-          </div>
-          <p className="text-xs leading-5 text-slate-500">
-            Your account and access are managed securely.
-          </p>
+        <div className="mt-auto border-t border-slate-100 px-6 py-4 text-xs leading-5 text-slate-500">
+          <span className="flex items-center gap-2 font-semibold text-[#005531]">
+            <ShieldCheck size={15} aria-hidden="true" />
+            Secure learning workspace
+          </span>
         </div>
       </aside>
 
-      <div className="lg:pl-64">
-        <header className="sticky top-0 z-20 flex min-h-16 items-center justify-between border-b border-slate-200/80 bg-white/85 px-5 backdrop-blur-xl sm:px-8">
-          <div>
-            <p className="text-xs text-slate-500">EIST CLASSROOM</p>
-            <p className="text-sm font-semibold">Overview</p>
+      <div className="min-h-screen lg:pl-[276px]">
+        <header className="portal-banner relative z-20 flex h-20 items-center justify-between px-4 text-white sm:px-7">
+          <details className="relative lg:hidden">
+            <summary
+              aria-label="Toggle navigation menu"
+              className="flex size-11 cursor-pointer list-none items-center justify-center rounded-lg text-white hover:bg-white/10 [&::-webkit-details-marker]:hidden"
+            >
+              <Menu size={22} aria-hidden="true" />
+            </summary>
+            <nav
+              aria-label="Mobile navigation"
+              className="absolute left-0 top-14 z-50 max-h-[75vh] w-72 overflow-y-auto rounded-lg border border-slate-200 bg-white py-2 text-slate-900 shadow-xl"
+            >
+              <Link href="/" className="flex items-center gap-3 bg-[#dcf2e3] px-4 py-3 text-sm font-semibold text-[#006b3f]">
+                <LayoutDashboard size={18} aria-hidden="true" />
+                Dashboard
+              </Link>
+              {visibleLinks.map(({ href, label, icon: Icon }) => (
+                <Link
+                  key={href}
+                  href={href}
+                  className="flex items-center gap-3 px-4 py-3 text-sm hover:bg-[#eff8f2]"
+                >
+                  <Icon size={18} aria-hidden="true" />
+                  {label}
+                </Link>
+              ))}
+            </nav>
+          </details>
+
+          <div className="hidden text-sm font-semibold tracking-wide text-white/90 lg:block">
+            Your learning workspace
           </div>
-          <div className="flex items-center gap-3">
+          <div className="ml-auto flex h-full items-center">
             <Link
               href="/notifications"
               aria-label={
@@ -317,145 +365,110 @@ async function AuthenticatedHome() {
                   ? `Notifications, ${unreadNotifications} unread`
                   : "Notifications"
               }
-              className="relative rounded-xl p-2.5 text-slate-600 transition hover:bg-slate-100 hover:text-slate-900"
+              className="relative mr-2 flex size-10 items-center justify-center rounded-lg text-white/90 hover:bg-white/10"
             >
               <Bell size={19} aria-hidden="true" />
               {unreadNotifications > 0 ? (
-                <span className="absolute -right-0.5 -top-0.5 flex size-4 items-center justify-center rounded-full bg-red-600 text-[9px] font-bold text-white">
+                <span className="absolute right-0.5 top-0.5 flex size-4 items-center justify-center rounded-full bg-[#d6ad2b] text-[9px] font-bold text-[#173c2a]">
                   {unreadNotifications > 9 ? "9+" : unreadNotifications}
                 </span>
               ) : null}
             </Link>
-            <Link
-              href="/settings"
-              aria-label="Account settings"
-              className="rounded-xl p-2.5 text-slate-600 transition hover:bg-slate-100 hover:text-slate-900"
-            >
-              <Settings2 size={19} aria-hidden="true" />
-            </Link>
-            <div className="hidden text-right sm:block">
-              <p className="text-sm font-semibold">{displayName}</p>
-              <p className="text-xs capitalize text-slate-500">
-                {roleNames.length ? roleNames.join(", ") : "No role assigned"}
-              </p>
-            </div>
-            <SignOutButton />
+
+            <details className="group relative h-full">
+              <summary className="flex h-full cursor-pointer list-none items-center gap-3 bg-black/10 px-4 text-sm text-white hover:bg-black/20 [&::-webkit-details-marker]:hidden">
+                <span className="flex size-9 items-center justify-center rounded-full border border-white/60 bg-[#dcf2e3] text-xs font-bold text-[#004b2b]">
+                  {initials}
+                </span>
+                <span className="hidden sm:block">{user.firstName}</span>
+                <span aria-hidden="true" className="text-xs text-white/70">⌄</span>
+              </summary>
+              <div className="absolute right-0 top-[calc(100%-2px)] z-50 w-60 overflow-hidden rounded-b-md border border-slate-200 bg-white py-2 text-sm text-slate-800 shadow-lg">
+                <div className="border-b border-slate-100 px-4 py-3">
+                  <p className="font-semibold">{displayName}</p>
+                  <p className="mt-1 truncate text-xs text-slate-500">{user.email}</p>
+                  {roles.length ? (
+                    <p className="mt-1 text-xs capitalize text-slate-500">{roles.join(", ")}</p>
+                  ) : null}
+                </div>
+                <Link href="/settings" className="block px-4 py-3 hover:bg-slate-50">
+                  Profile and settings
+                </Link>
+                <Link href="/change-password" className="block px-4 py-3 hover:bg-slate-50">
+                  Change password
+                </Link>
+                <div className="border-t border-slate-100 px-4 py-2">
+                  <SignOutButton />
+                </div>
+              </div>
+            </details>
           </div>
         </header>
 
-        {mobileQuickLinks.length ? (
-          <nav
-            aria-label="Quick navigation"
-            className="flex gap-2 overflow-x-auto border-b border-slate-200/80 bg-white/80 px-5 py-3 backdrop-blur-xl lg:hidden sm:px-8"
+        <main className="min-h-[calc(100vh-128px)] px-4 py-5 sm:px-[26px] sm:py-6">
+          <div className="mb-4">
+            <h1 className="text-lg font-semibold tracking-tight text-slate-900">
+              Your classroom
+            </h1>
+            <p className="mt-1 text-sm text-slate-600">
+              Choose a workspace to continue.
+            </p>
+          </div>
+          <section
+            aria-label="Classroom features"
+            className="grid gap-3 sm:grid-cols-2 sm:gap-[18px] xl:grid-cols-3 2xl:grid-cols-4"
           >
-            {mobileQuickLinks.map((link) => (
+            {visibleLinks.map(({ href, label, description, icon: Icon }) => (
               <Link
-                key={link.href}
-                href={link.href}
-                className="shrink-0 rounded-full border border-slate-200 bg-slate-50 px-3.5 py-2 text-xs font-semibold text-slate-700 transition hover:border-blue-300 hover:bg-blue-50 hover:text-[#174a7e] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#174a7e]"
+                key={href}
+                href={href}
+                className="group flex min-h-[176px] flex-col rounded-md border border-slate-200/80 bg-white p-4 shadow-[0_1px_3px_rgba(15,23,42,0.04)] transition hover:-translate-y-0.5 hover:border-[#b9dfc5] hover:shadow-md focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#006b3f] sm:min-h-[240px] sm:p-[18px] 2xl:min-h-[276px]"
               >
-                {link.label}
+                <Icon
+                  size={38}
+                  strokeWidth={1.6}
+                  aria-hidden="true"
+                  className="text-slate-900"
+                />
+                <span className="mt-4 flex items-center justify-between gap-2 text-base font-semibold leading-6 tracking-tight text-[#006b3f] sm:mt-6 sm:text-[18px]">
+                  {label}
+                  <ArrowUpRight
+                    size={17}
+                    aria-hidden="true"
+                    className="shrink-0 text-[#006b3f] opacity-0 transition group-hover:opacity-100"
+                  />
+                </span>
+                <span className="mt-2 text-sm leading-5 text-slate-700 sm:mt-3 sm:text-[15px] sm:leading-[1.4]">
+                  {description}
+                </span>
               </Link>
             ))}
-          </nav>
-        ) : null}
-
-        <main className="mx-auto max-w-6xl px-5 py-7 sm:px-8 sm:py-10">
-          <section className="relative isolate overflow-hidden rounded-[2rem] bg-gradient-to-br from-[#102a43] via-[#174a7e] to-[#0d2642] p-6 text-white shadow-[0_24px_70px_-34px_rgba(16,42,67,0.72)] ring-1 ring-white/10 sm:p-10">
-            <div
-              aria-hidden="true"
-              className="absolute -right-20 -top-24 size-72 rounded-full border-[34px] border-white/[0.06] sm:size-96"
-            />
-            <div className="relative z-10 max-w-2xl">
-              <p className="mb-3 inline-flex rounded-full border border-white/15 bg-white/[0.08] px-3 py-1.5 text-[11px] font-semibold uppercase tracking-[0.18em] text-blue-100">
-                Your learning workspace
-              </p>
-              <h1 className="text-3xl font-semibold tracking-tight sm:text-4xl">
-                Welcome, {user.firstName}.
-              </h1>
-              <p className="mt-3 max-w-xl text-sm leading-7 text-blue-100 sm:text-base">
-                Access your courses and the learning activities enabled for your classes.
-              </p>
-              <div className="mt-6 flex flex-wrap gap-2">
-                {roleNames.length ? (
-                  roleNames.map((role) => (
-                    <span
-                      key={role}
-                      className="rounded-full border border-white/20 bg-white/10 px-3 py-1 text-xs capitalize"
-                    >
-                      {role}
-                    </span>
-                  ))
-                ) : (
-                  <span className="rounded-full border border-amber-200/50 bg-amber-100/10 px-3 py-1 text-xs text-amber-100">
-                    Role assignment required
-                  </span>
-                )}
-              </div>
-            </div>
-            <div className="absolute bottom-8 right-10 hidden size-36 items-center justify-center rounded-[2rem] border border-white/10 bg-white/[0.06] shadow-inner sm:flex" aria-hidden="true">
-              <GraduationCap size={76} strokeWidth={1} className="text-white/30" />
-            </div>
           </section>
 
-          {recentNotifications.length ? (
-            <section className="mt-8" aria-labelledby="latest-notifications-heading">
-              <div className="mb-3 flex items-center justify-between gap-3">
+          {upcomingPresentations.length ? (
+            <section className="mt-7" aria-labelledby="upcoming-presentations-heading">
+              <div className="mb-3 flex items-end justify-between gap-3">
                 <div>
-                  <h2
-                    id="latest-notifications-heading"
-                    className="text-lg font-semibold tracking-tight"
-                  >
-                    Latest notifications
+                  <h2 id="upcoming-presentations-heading" className="text-base font-semibold text-slate-900">
+                    Upcoming presentations
                   </h2>
-                  <p className="mt-1 text-sm text-slate-500">
-                    New course work and updates for you.
-                  </p>
+                  <p className="mt-1 text-sm text-slate-600">Your assigned presentation entries over the next 14 days.</p>
                 </div>
-                <Link
-                  href="/notifications"
-                  className="text-sm font-semibold text-[#174a7e] hover:underline"
-                >
-                  View all
+                <Link href="/calendar" className="shrink-0 rounded-md px-2 py-2 text-sm font-semibold text-[#006b3f] hover:bg-[#eff8f2]">
+                  Calendar
                 </Link>
               </div>
-              <ul className="grid gap-3 sm:grid-cols-2">
-                {recentNotifications.map((notification) => (
-                  <li key={notification.id}>
-                    <Link
-                      href={notificationDestination(notification.type)}
-                      className={`block h-full rounded-xl border p-4 transition hover:border-blue-300 hover:bg-blue-50/60 ${
-                        notification.readAt
-                          ? "border-slate-200 bg-white"
-                          : "border-blue-200 bg-blue-50/50"
-                      }`}
-                    >
-                      <div className="flex items-start gap-3">
-                        {!notification.readAt ? (
-                          <span
-                            aria-label="Unread"
-                            className="mt-1.5 size-2 shrink-0 rounded-full bg-blue-700"
-                          />
-                        ) : (
-                          <Bell
-                            size={15}
-                            aria-hidden="true"
-                            className="mt-1 shrink-0 text-slate-400"
-                          />
-                        )}
-                        <div className="min-w-0">
-                          <p className="text-sm font-semibold text-slate-900">
-                            {notification.title}
-                          </p>
-                          <p className="mt-1 line-clamp-2 text-sm leading-5 text-slate-600">
-                            {notification.message}
-                          </p>
-                          <p className="mt-2 text-xs text-slate-400">
-                            {notification.type.replaceAll("_", " ")} ·{" "}
-                            {formatNotificationDate(notification.createdAt)}
-                          </p>
-                        </div>
-                      </div>
+              <ul className="divide-y divide-slate-100 rounded-md border border-slate-200 bg-white">
+                {upcomingPresentations.map((event) => (
+                  <li key={event.id}>
+                    <Link href={event.href} className="flex flex-wrap items-center justify-between gap-2 px-4 py-3 hover:bg-[#f8fbf8]">
+                      <span>
+                        <span className="block text-sm font-semibold text-slate-900">{event.title}</span>
+                        <span className="mt-1 block text-xs text-slate-500">{event.course} · {event.description}</span>
+                      </span>
+                      <time dateTime={event.startsAt.toISOString()} className="text-xs font-medium text-slate-600">
+                        {formatNotificationDate(event.startsAt)} · {formatNotificationTime(event.startsAt)}
+                      </time>
                     </Link>
                   </li>
                 ))}
@@ -463,188 +476,68 @@ async function AuthenticatedHome() {
             </section>
           ) : null}
 
-          <section className="mt-9">
-            <div className="mb-4 flex items-end justify-between">
-              <div>
-                <h2 className="text-xl font-semibold tracking-tight">Your classroom</h2>
-                <p className="mt-1 text-sm text-slate-500">
-                  Open your courses and learning tools.
-                </p>
+          {recentNotifications.length > 0 ? (
+            <section className="mt-7" aria-labelledby="latest-updates-heading">
+              <div className="mb-3 flex items-center justify-between gap-3">
+                <div>
+                  <h2
+                    id="latest-updates-heading"
+                    className="text-base font-semibold text-slate-900"
+                  >
+                    Latest updates
+                  </h2>
+                  <p className="mt-1 text-sm text-slate-600">
+                    Recent activity from your classroom.
+                  </p>
+                </div>
+                <Link
+                  href="/notifications"
+                  className="shrink-0 rounded-md px-2 py-2 text-sm font-semibold text-[#006b3f] hover:bg-[#eff8f2] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#006b3f]"
+                >
+                  View all
+                </Link>
               </div>
-            </div>
-            <div className="grid gap-4 sm:grid-cols-2 xl:grid-cols-4">
-              {canUseAttendance ? (
-                <Link
-                  href="/attendance"
-                  className="group rounded-2xl border border-slate-200/80 bg-white/90 p-5 shadow-sm shadow-slate-900/[0.025] transition duration-200 hover:-translate-y-1 hover:border-blue-200 hover:shadow-xl hover:shadow-blue-950/[0.06] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#174a7e]"
-                >
-                  <div className="flex items-center justify-between">
-                    <span className="flex size-10 items-center justify-center rounded-lg bg-blue-50 text-[#174a7e]">
-                      <CalendarCheck size={19} aria-hidden="true" />
-                    </span>
-                    <ArrowUpRight size={16} className="text-slate-400" aria-hidden="true" />
-                  </div>
-                  <h3 className="mt-5 text-sm font-semibold">Attendance</h3>
-                  <p className="mt-1 text-xs text-slate-500">
-                    View sessions and manage check-ins
-                  </p>
-                </Link>
-              ) : null}
-              {canViewCalendar ? (
-                <Link
-                  href="/calendar"
-                  className="group rounded-2xl border border-slate-200/80 bg-white/90 p-5 shadow-sm shadow-slate-900/[0.025] transition duration-200 hover:-translate-y-1 hover:border-blue-200 hover:shadow-xl hover:shadow-blue-950/[0.06] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#174a7e]"
-                >
-                  <div className="flex items-center justify-between">
-                    <span className="flex size-10 items-center justify-center rounded-lg bg-blue-50 text-[#174a7e]">
-                      <CalendarDays size={19} aria-hidden="true" />
-                    </span>
-                    <ArrowUpRight size={16} className="text-slate-400" aria-hidden="true" />
-                  </div>
-                  <h3 className="mt-5 text-sm font-semibold">Calendar</h3>
-                  <p className="mt-1 text-xs text-slate-500">
-                    Keep track of classes and assessment dates
-                  </p>
-                </Link>
-              ) : null}
-              {canViewTimetable ? (
-                <Link
-                  href="/timetable"
-                  className="group rounded-2xl border border-slate-200/80 bg-white/90 p-5 shadow-sm shadow-slate-900/[0.025] transition duration-200 hover:-translate-y-1 hover:border-blue-200 hover:shadow-xl hover:shadow-blue-950/[0.06] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#174a7e]"
-                >
-                  <div className="flex items-center justify-between">
-                    <span className="flex size-10 items-center justify-center rounded-lg bg-blue-50 text-[#174a7e]">
-                      <CalendarDays size={19} aria-hidden="true" />
-                    </span>
-                    <ArrowUpRight size={16} className="text-slate-400" aria-hidden="true" />
-                  </div>
-                  <h3 className="mt-5 text-sm font-semibold">Weekly timetable</h3>
-                  <p className="mt-1 text-xs text-slate-500">
-                    View recurring current-semester class meetings
-                  </p>
-                </Link>
-              ) : null}
-              {canViewCourses ? (
-                <Link
-                  href="/courses"
-                  className="group rounded-2xl border border-slate-200/80 bg-white/90 p-5 shadow-sm shadow-slate-900/[0.025] transition duration-200 hover:-translate-y-1 hover:border-blue-200 hover:shadow-xl hover:shadow-blue-950/[0.06] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#174a7e]"
-                >
-                  <div className="flex items-center justify-between">
-                    <span className="flex size-10 items-center justify-center rounded-lg bg-blue-50 text-[#174a7e]">
-                      <BookOpen size={19} aria-hidden="true" />
-                    </span>
-                    <ArrowUpRight size={16} className="text-slate-400" aria-hidden="true" />
-                  </div>
-                  <h3 className="mt-5 text-sm font-semibold">Courses</h3>
-                  <p className="mt-1 text-xs text-slate-500">
-                    View course offerings and learning activity
-                  </p>
-                </Link>
-              ) : null}
-              {canUseAssignments ? (
-                <Link
-                  href="/assignments"
-                  className="group rounded-2xl border border-slate-200/80 bg-white/90 p-5 shadow-sm shadow-slate-900/[0.025] transition duration-200 hover:-translate-y-1 hover:border-blue-200 hover:shadow-xl hover:shadow-blue-950/[0.06] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#174a7e]"
-                >
-                  <div className="flex items-center justify-between">
-                    <span className="flex size-10 items-center justify-center rounded-lg bg-blue-50 text-[#174a7e]">
-                      <ClipboardList size={19} aria-hidden="true" />
-                    </span>
-                    <ArrowUpRight size={16} className="text-slate-400" aria-hidden="true" />
-                  </div>
-                  <h3 className="mt-5 text-sm font-semibold">Assignments</h3>
-                  <p className="mt-1 text-xs text-slate-500">
-                    Create, submit, and grade course work
-                  </p>
-                </Link>
-              ) : null}
-              {canUseQuizzes ? (
-                <Link
-                  href="/quizzes"
-                  className="group rounded-2xl border border-slate-200/80 bg-white/90 p-5 shadow-sm shadow-slate-900/[0.025] transition duration-200 hover:-translate-y-1 hover:border-blue-200 hover:shadow-xl hover:shadow-blue-950/[0.06] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#174a7e]"
-                >
-                  <div className="flex items-center justify-between">
-                    <span className="flex size-10 items-center justify-center rounded-lg bg-blue-50 text-[#174a7e]">
-                      <ClipboardList size={19} aria-hidden="true" />
-                    </span>
-                    <ArrowUpRight size={16} className="text-slate-400" aria-hidden="true" />
-                  </div>
-                  <h3 className="mt-5 text-sm font-semibold">Quizzes</h3>
-                  <p className="mt-1 text-xs text-slate-500">
-                    Build, take, and review timed quizzes
-                  </p>
-                </Link>
-              ) : null}
-              {canUseMaterials ? (
-                <Link
-                  href="/materials"
-                  className="group rounded-2xl border border-slate-200/80 bg-white/90 p-5 shadow-sm shadow-slate-900/[0.025] transition duration-200 hover:-translate-y-1 hover:border-blue-200 hover:shadow-xl hover:shadow-blue-950/[0.06] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#174a7e]"
-                >
-                  <div className="flex items-center justify-between">
-                    <span className="flex size-10 items-center justify-center rounded-lg bg-blue-50 text-[#174a7e]">
-                      <FileText size={19} aria-hidden="true" />
-                    </span>
-                    <ArrowUpRight size={16} className="text-slate-400" aria-hidden="true" />
-                  </div>
-                  <h3 className="mt-5 text-sm font-semibold">Learning materials</h3>
-                  <p className="mt-1 text-xs text-slate-500">
-                    Share and access course resources
-                  </p>
-                </Link>
-              ) : null}
-              {canViewReports ? (
-                <Link
-                  href="/reports"
-                  className="group rounded-2xl border border-slate-200/80 bg-white/90 p-5 shadow-sm shadow-slate-900/[0.025] transition duration-200 hover:-translate-y-1 hover:border-blue-200 hover:shadow-xl hover:shadow-blue-950/[0.06] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#174a7e]"
-                >
-                  <div className="flex items-center justify-between">
-                    <span className="flex size-10 items-center justify-center rounded-lg bg-blue-50 text-[#174a7e]">
-                      <ClipboardList size={19} aria-hidden="true" />
-                    </span>
-                    <ArrowUpRight size={16} className="text-slate-400" aria-hidden="true" />
-                  </div>
-                  <h3 className="mt-5 text-sm font-semibold">Reports</h3>
-                  <p className="mt-1 text-xs text-slate-500">
-                    Review learning and course activity
-                  </p>
-                </Link>
-              ) : null}
-              {canViewAnnouncements ? (
-                <Link
-                  href="/announcements"
-                  className="group rounded-2xl border border-slate-200/80 bg-white/90 p-5 shadow-sm shadow-slate-900/[0.025] transition duration-200 hover:-translate-y-1 hover:border-blue-200 hover:shadow-xl hover:shadow-blue-950/[0.06] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#174a7e]"
-                >
-                  <div className="flex items-center justify-between">
-                    <span className="flex size-10 items-center justify-center rounded-lg bg-blue-50 text-[#174a7e]">
-                      <FileText size={19} aria-hidden="true" />
-                    </span>
-                    <ArrowUpRight size={16} className="text-slate-400" aria-hidden="true" />
-                  </div>
-                  <h3 className="mt-5 text-sm font-semibold">Announcements</h3>
-                  <p className="mt-1 text-xs text-slate-500">
-                    Share and read classroom updates
-                  </p>
-                </Link>
-              ) : null}
-            </div>
-          </section>
-
-          <section className="mt-8 rounded-xl border border-slate-200 bg-white p-5 sm:p-6">
-            <div className="flex items-start gap-3">
-              <span className="mt-0.5 flex size-9 shrink-0 items-center justify-center rounded-lg bg-emerald-50 text-emerald-700">
-                <ShieldCheck size={18} aria-hidden="true" />
-              </span>
-              <div>
-                <h2 className="text-sm font-semibold">Account access</h2>
-                <p className="mt-1 text-sm leading-6 text-slate-600">
-                  Signed in as <span className="font-medium">{user.email}</span>.
-                  Protected actions will check your account status and assigned
-                  permissions on the server.
-                </p>
-              </div>
-            </div>
-          </section>
+              <ul className="divide-y divide-slate-100 rounded-md border border-slate-200 bg-white">
+                {recentNotifications.map((notification) => (
+                  <li key={notification.id}>
+                    <Link
+                      href={notificationDestination(notification.type)}
+                      className="flex items-start gap-3 px-4 py-3 transition hover:bg-[#f8fbf8] focus-visible:relative"
+                    >
+                      <span
+                        aria-hidden="true"
+                        className={`mt-1.5 size-2 shrink-0 rounded-full ${
+                          notification.readAt ? "bg-slate-300" : "bg-[#006b3f]"
+                        }`}
+                      />
+                      <span className="min-w-0 flex-1">
+                        <span className="block truncate text-sm font-semibold text-slate-900">
+                          {notification.title}
+                        </span>
+                        <span className="mt-0.5 block line-clamp-2 text-sm leading-5 text-slate-600">
+                          {notification.message}
+                        </span>
+                      </span>
+                      <time
+                        dateTime={notification.createdAt.toISOString()}
+                        className="shrink-0 pt-0.5 text-xs text-slate-500"
+                      >
+                        {formatNotificationDate(notification.createdAt)}
+                      </time>
+                    </Link>
+                  </li>
+                ))}
+              </ul>
+            </section>
+          ) : null}
         </main>
+
+        <footer className="flex min-h-16 flex-wrap items-center justify-between gap-2 border-t border-slate-200 bg-white px-4 py-4 text-xs text-slate-500 sm:px-[26px]">
+          <span>EIST Classroom · KNUST-inspired learning workspace</span>
+          <Link href="/settings" className="hover:text-[#006b3f]">
+            Account settings
+          </Link>
+        </footer>
       </div>
     </div>
   );
@@ -652,7 +545,7 @@ async function AuthenticatedHome() {
 
 function WorkspaceLoading() {
   return (
-    <main className="flex min-h-screen items-center justify-center bg-[#f5f7fa] px-5">
+    <main className="flex min-h-screen items-center justify-center bg-[#f1f4f7] px-5">
       <p className="text-sm text-slate-500">Loading your secure workspace...</p>
     </main>
   );
@@ -666,6 +559,10 @@ function notificationDestination(type: string) {
       return "/quizzes";
     case "GENERAL":
       return "/materials";
+    case "FEEDBACK":
+      return "/feedback";
+    case "PRESENTATION":
+      return "/presentations";
     case "ATTENDANCE":
       return "/attendance";
     case "ANNOUNCEMENT":
@@ -678,6 +575,14 @@ function notificationDestination(type: string) {
 function formatNotificationDate(value: Date) {
   return new Intl.DateTimeFormat("en-GH", {
     dateStyle: "medium",
+    timeZone: "Africa/Accra",
+  }).format(value);
+}
+
+function formatNotificationTime(value: Date) {
+  return new Intl.DateTimeFormat("en-GH", {
+    hour: "2-digit",
+    minute: "2-digit",
     timeZone: "Africa/Accra",
   }).format(value);
 }

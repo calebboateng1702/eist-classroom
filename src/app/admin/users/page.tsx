@@ -63,11 +63,11 @@ async function UserManagementContent() {
   ]);
 
   return (
-    <main className="workspace-page min-h-screen bg-[#f5f7fa] px-5 py-8 text-slate-900 sm:px-8">
+    <main className="workspace-page min-h-screen bg-[#f8faf7] px-5 py-8 text-slate-900 sm:px-8">
       <div className="mx-auto max-w-5xl">
         <WorkspaceHeader subtitle="Administrator workspace" />
         <div className="mt-6 flex items-start gap-4">
-          <span className="flex size-12 shrink-0 items-center justify-center rounded-xl bg-[#102a43] text-white">
+          <span className="flex size-12 shrink-0 items-center justify-center rounded-xl bg-[#004b2b] text-white">
             <Users size={24} aria-hidden="true" />
           </span>
           <div>

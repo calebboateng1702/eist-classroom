@@ -60,11 +60,35 @@ const permissions = [
   { name: "announcements.view.targeted", description: "View announcements targeted to the user." },
   { name: "reports.view.all", description: "View institution-wide reports." },
   { name: "reports.view.assigned", description: "View reports for assigned classes and courses." },
-  { name: "reports.view.own", description: "View personal progress reports." },
+
+    // Fix existing student reports permission
+  { name: "reports.view.own", description: "View personal academic progress reports." },
+
+  // Presentation assessments
+  { name: "presentations.manage", description: "Manage all presentation assessments." },
+  { name: "presentations.manage.assigned", description: "Manage presentations for assigned courses." },
+  { name: "presentations.view.assigned", description: "View presentations for assigned courses." },
+  { name: "presentations.view.enrolled", description: "View presentations for enrolled courses." },
+  { name: "presentations.submit.own", description: "Submit personal or assigned group presentation materials." },
+  { name: "presentations.grade.assigned", description: "Grade presentations for assigned courses." },
+  { name: "presentations.results.own", description: "View personal published presentation results." },
+
+  // Analytics
+  { name: "analytics.view.all", description: "View department-wide academic analytics." },
+  { name: "analytics.view.assigned", description: "View analytics for assigned courses." },
+  { name: "analytics.view.own", description: "View personal academic analytics." },
+
+  // Feedback
+  { name: "feedback.manage", description: "Manage feedback across the department." },
+  { name: "feedback.manage.assigned", description: "Manage feedback for assigned courses." },
+  { name: "feedback.submit.own", description: "Submit personal feedback." },
+  { name: "feedback.view.assigned", description: "View feedback for assigned courses." },
+  { name: "feedback.view.own", description: "View personal feedback and responses." },
 ];
 
 const permissionsByRole: Record<string, string[]> = {
   ADMINISTRATOR: permissions.map(({ name }) => name),
+
   LECTURER: [
     "courses.view.assigned",
     "attendance.record",
@@ -76,7 +100,18 @@ const permissionsByRole: Record<string, string[]> = {
     "quizzes.results.assigned",
     "announcements.manage.assigned",
     "reports.view.assigned",
+
+    "presentations.manage.assigned",
+    "presentations.grade.assigned",
+    "presentations.view.assigned",
+
+    "analytics.view.assigned",
+
+    "feedback.submit.own",
+    "feedback.manage.assigned",
+    "feedback.view.assigned",
   ],
+
   TEACHING_ASSISTANT: [
     "courses.view.assigned",
     "attendance.record",
@@ -84,7 +119,12 @@ const permissionsByRole: Record<string, string[]> = {
     "materials.view.assigned",
     "announcements.view.targeted",
     "reports.view.assigned",
+
+    "presentations.view.assigned",
+    "analytics.view.assigned",
+    "feedback.submit.own",
   ],
+
   STUDENT: [
     "courses.view.enrolled",
     "attendance.view.own",
@@ -94,6 +134,15 @@ const permissionsByRole: Record<string, string[]> = {
     "quizzes.results.own",
     "announcements.view.targeted",
     "reports.view.own",
+
+    "presentations.view.enrolled",
+    "presentations.submit.own",
+    "presentations.results.own",
+
+    "analytics.view.own",
+
+    "feedback.submit.own",
+    "feedback.view.own",
   ],
 };
 

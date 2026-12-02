@@ -3,10 +3,12 @@ import { redirect } from "next/navigation";
 import { Suspense, type ReactNode } from "react";
 import {
   CreateQuizForm,
+  GradeShortAnswerForm,
   PublishQuizButton,
   StartQuizButton,
 } from "@/app/quizzes/forms";
 import { getCurrentUser } from "@/lib/current-user";
+import { isAiSupportedMaterial } from "@/lib/course-material-ai";
 import { prisma } from "@/lib/prisma";
 import { WorkspaceHeader as WorkspaceNavigationHeader } from "@/app/workspace-header";
 
@@ -32,10 +34,8 @@ async function QuizzesContent() {
       <StaffQuizzes
         userId={user.id}
         manageAll={user.permissions.includes("quizzes.manage")}
-        canViewResults={
-          user.permissions.includes("quizzes.results.all") ||
-          user.permissions.includes("quizzes.results.assigned")
-        }
+        viewAllResults={user.permissions.includes("quizzes.results.all")}
+        viewAssignedResults={user.permissions.includes("quizzes.results.assigned")}
       />
     );
   }
@@ -58,11 +58,13 @@ async function QuizzesContent() {
 async function StaffQuizzes({
   userId,
   manageAll,
-  canViewResults,
+  viewAllResults,
+  viewAssignedResults,
 }: {
   userId: string;
   manageAll: boolean;
-  canViewResults: boolean;
+  viewAllResults: boolean;
+  viewAssignedResults: boolean;
 }) {
   const offerings = await prisma.courseOffering.findMany({
     where: {
@@ -82,6 +84,33 @@ async function StaffQuizzes({
       { course: { code: "asc" } },
     ],
   });
+  const materials = offerings.length
+    ? await prisma.learningMaterial.findMany({
+        where: {
+          courseOfferingId: { in: offerings.map(({ id }) => id) },
+          fileName: { not: null },
+          fileUrl: { not: null },
+        },
+        select: {
+          id: true,
+          title: true,
+          fileName: true,
+          courseOfferingId: true,
+        },
+        orderBy: { createdAt: "desc" },
+        take: 500,
+      }).then((items) =>
+        items.filter((item) => item.fileName && isAiSupportedMaterial(item.fileName)),
+      )
+    : [];
+  const assignedResultOfferings = viewAssignedResults
+    ? await prisma.courseStaff.findMany({
+        where: { userId },
+        select: { courseOfferingId: true },
+      }).then((staff) => new Set(staff.map(({ courseOfferingId }) => courseOfferingId)))
+    : new Set<string>();
+  const canViewResultsForOffering = (courseOfferingId: string) =>
+    viewAllResults || (viewAssignedResults && assignedResultOfferings.has(courseOfferingId));
   const quizzes = offerings.length
     ? await prisma.quiz.findMany({
         where: {
@@ -99,6 +128,7 @@ async function StaffQuizzes({
           createdAt: true,
           courseOffering: {
             select: {
+              id: true,
               course: { select: { code: true, title: true } },
               academicClass: { select: { code: true } },
               academicYear: { select: { code: true } },
@@ -140,6 +170,7 @@ async function StaffQuizzes({
                   percentage: true,
                   answeredCount: true,
                   unansweredCount: true,
+                  manualReviewCount: true,
                 },
               },
             },
@@ -151,11 +182,43 @@ async function StaffQuizzes({
         take: 50,
       })
     : [];
+  const attemptIds = quizzes
+    .filter((quiz) => canViewResultsForOffering(quiz.courseOffering.id))
+    .flatMap((quiz) => quiz.attempts.map(({ id }) => id));
+  const theoryAnswers = attemptIds.length
+    ? await prisma.quizQuestionAttempt.findMany({
+        where: {
+          quizSessionId: { in: attemptIds },
+          question: { type: "SHORT_ANSWER" },
+          submittedAt: { not: null },
+          timedOut: false,
+        },
+        select: {
+          id: true,
+          quizSessionId: true,
+          questionId: true,
+          response: true,
+          pointsAwarded: true,
+          manualFeedback: true,
+          gradedAt: true,
+          question: {
+            select: { prompt: true, points: true, answerGuide: true },
+          },
+        },
+        orderBy: { submittedAt: "desc" },
+      })
+    : [];
+  const theoryAnswersBySession = new Map<string, typeof theoryAnswers>();
+  for (const answer of theoryAnswers) {
+    const answers = theoryAnswersBySession.get(answer.quizSessionId) ?? [];
+    answers.push(answer);
+    theoryAnswersBySession.set(answer.quizSessionId, answers);
+  }
   return (
     <main className="workspace-page mx-auto min-h-screen max-w-6xl px-5 py-8 text-slate-900 sm:px-8 sm:py-10">
       <WorkspaceHeader subtitle="Quiz management" />
       <div className="mt-7 grid gap-6">
-        <CreateQuizForm offerings={offerings} />
+        <CreateQuizForm offerings={offerings} materials={materials} />
         <section>
           <div className="mb-4">
             <h1 className="text-xl font-semibold">Quizzes and results</h1>
@@ -210,39 +273,57 @@ async function StaffQuizzes({
                     <PublishQuizButton quizId={quiz.id} />
                   ) : null}
 
-                  {canViewResults && quiz.attempts.length ? (
+                  {canViewResultsForOffering(quiz.courseOffering.id) && quiz.attempts.length ? (
                     <div className="mt-5 border-t border-slate-100 pt-4">
                       <h3 className="text-sm font-semibold">Student attempts</h3>
                       <div className="mt-3 space-y-2">
                         {quiz.attempts.map((attempt) => (
-                          <div
-                            key={attempt.id}
-                            className="flex flex-col justify-between gap-2 rounded-lg bg-slate-50 px-3 py-3 sm:flex-row sm:items-center"
-                          >
-                            <div>
-                              <p className="text-sm font-medium">
-                                {attempt.user.firstName} {attempt.user.lastName}
-                              </p>
-                              <p className="text-xs text-slate-500">
-                                {attempt.user.studentProfile?.studentNumber ??
-                                  "Student profile unavailable"}{" "}
-                                · Started {formatDate(attempt.startedAt)}
-                              </p>
-                            </div>
-                            <div className="text-sm sm:text-right">
-                              <p className="font-medium">
-                                {attempt.status.replaceAll("_", " ")}
-                                {attempt.result
-                                  ? ` · ${attempt.result.totalScore}/${attempt.result.maximumScore} (${attempt.result.percentage.toFixed(1)}%)`
-                                  : ""}
-                              </p>
-                              {attempt.result ? (
-                                <p className="text-xs text-slate-500">
-                                  {attempt.result.answeredCount} answered ·{" "}
-                                  {attempt.result.unansweredCount} unanswered
+                          <div key={attempt.id} className="space-y-2">
+                            <div className="flex flex-col justify-between gap-2 rounded-lg bg-slate-50 px-3 py-3 sm:flex-row sm:items-center">
+                              <div>
+                                <p className="text-sm font-medium">
+                                  {attempt.user.firstName} {attempt.user.lastName}
                                 </p>
-                              ) : null}
+                                <p className="text-xs text-slate-500">
+                                  {attempt.user.studentProfile?.studentNumber ??
+                                    "Student profile unavailable"}{" "}
+                                  · Started {formatDate(attempt.startedAt)}
+                                </p>
+                              </div>
+                              <div className="text-sm sm:text-right">
+                                <p className="font-medium">
+                                  {attempt.status.replaceAll("_", " ")}
+                                  {attempt.result && attempt.result.manualReviewCount === 0
+                                    ? ` · ${attempt.result.totalScore}/${attempt.result.maximumScore} (${attempt.result.percentage.toFixed(1)}%)`
+                                    : ""}
+                                </p>
+                                {attempt.result ? (
+                                  <p className="text-xs text-slate-500">
+                                    {attempt.result.answeredCount} answered ·{" "}
+                                    {attempt.result.unansweredCount} unanswered
+                                    {attempt.result.manualReviewCount
+                                      ? ` · ${attempt.result.manualReviewCount} theory answer(s) to grade`
+                                      : ""}
+                                  </p>
+                                ) : null}
+                              </div>
                             </div>
+                            {theoryAnswersBySession.get(attempt.id)?.map((answer) => (
+                              typeof answer.response === "string" && answer.response.trim() ? (
+                                <GradeShortAnswerForm
+                                  key={answer.id}
+                                  quizSessionId={attempt.id}
+                                  questionId={answer.questionId}
+                                  prompt={answer.question.prompt}
+                                  answer={answer.response}
+                                  points={answer.question.points}
+                                  answerGuide={answer.question.answerGuide}
+                                  currentScore={answer.pointsAwarded}
+                                  currentFeedback={answer.manualFeedback ?? ""}
+                                  isGraded={Boolean(answer.gradedAt)}
+                                />
+                              ) : null
+                            ))}
                           </div>
                         ))}
                         {quiz.attempts.length >= 200 ? (
@@ -338,6 +419,7 @@ async function StudentQuizzes({ userId }: { userId: string }) {
                   percentage: true,
                   answeredCount: true,
                   unansweredCount: true,
+                  manualReviewCount: true,
                 },
               },
             },
@@ -407,7 +489,16 @@ async function StudentQuizzes({ userId }: { userId: string }) {
                       {quiz.instructions}
                     </p>
                   ) : null}
-                  {latestAttempt?.result ? (
+                  {latestAttempt?.result && latestAttempt.result.manualReviewCount > 0 ? (
+                    <div className="mt-4 rounded-lg border border-amber-200 bg-amber-50 p-4">
+                      <p className="text-sm font-semibold text-amber-950">
+                        Your theory answers are awaiting lecturer review.
+                      </p>
+                      <p className="mt-1 text-sm text-amber-900">
+                        Your score will be available after all written answers are graded.
+                      </p>
+                    </div>
+                  ) : latestAttempt?.result ? (
                     <div className="mt-4 rounded-lg border border-blue-100 bg-blue-50 p-4">
                       <p className="text-sm font-semibold text-blue-950">
                         {quiz.showFinalScore
@@ -419,7 +510,7 @@ async function StudentQuizzes({ userId }: { userId: string }) {
                   {latestAttempt?.status === "IN_PROGRESS" ? (
                     <Link
                       href={`/quizzes/attempt/${latestAttempt.id}`}
-                      className="mt-4 inline-flex rounded-lg bg-[#174a7e] px-4 py-2.5 text-sm font-semibold text-white hover:bg-[#103b68]"
+                      className="mt-4 inline-flex rounded-lg bg-[#006b3f] px-4 py-2.5 text-sm font-semibold text-white hover:bg-[#005531]"
                     >
                       Resume quiz
                     </Link>

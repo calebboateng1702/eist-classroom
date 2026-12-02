@@ -98,7 +98,7 @@ export function CreateAttendanceForm({
           <button
             type="submit"
             disabled={isPending}
-            className="rounded-lg bg-[#174a7e] px-4 py-2.5 text-sm font-semibold text-white transition hover:bg-[#103b68] focus:outline-none focus:ring-2 focus:ring-blue-700 focus:ring-offset-2 disabled:cursor-wait disabled:opacity-60"
+            className="rounded-lg bg-[#006b3f] px-4 py-2.5 text-sm font-semibold text-white transition hover:bg-[#005531] focus:outline-none focus:ring-2 focus:ring-blue-700 focus:ring-offset-2 disabled:cursor-wait disabled:opacity-60"
           >
             {isPending ? "Creating..." : "Create session"}
           </button>

@@ -110,11 +110,13 @@ async function StaffReports({
           }),
           prisma.quizResult.aggregate({
             where: {
+              manualReviewCount: 0,
               quizSession: {
                 status: "COMPLETED",
                 quiz: {
                   courseOfferingId: { in: offeringIds },
                   status: { in: ["PUBLISHED", "CLOSED", "ARCHIVED"] },
+                  showFinalScore: true,
                 },
               },
             },
@@ -146,6 +148,29 @@ async function StaffReports({
     (total, { _count }) => total + _count._all,
     0,
   );
+  const presentationGrades = offeringIds.length
+    ? await prisma.presentationGrade.findMany({
+        where: {
+          entry: { assessment: { courseOfferingId: { in: offeringIds } } },
+        },
+        select: {
+          score: true,
+          entry: {
+            select: {
+              assessment: { select: { courseOfferingId: true } },
+            },
+          },
+        },
+        take: 5000,
+      })
+    : [];
+  const presentationScoresByOffering = new Map<string, number[]>();
+  for (const grade of presentationGrades) {
+    const offeringId = grade.entry.assessment.courseOfferingId;
+    const scores = presentationScoresByOffering.get(offeringId) ?? [];
+    scores.push(grade.score);
+    presentationScoresByOffering.set(offeringId, scores);
+  }
 
   return (
     <main className="workspace-page mx-auto min-h-screen max-w-6xl px-5 py-8 text-slate-900 sm:px-8 sm:py-10">
@@ -169,6 +194,9 @@ async function StaffReports({
             Summary is limited to the first 200 active course offerings.
           </p>
         ) : null}
+        {presentationGrades.length === 5000 ? (
+          <p className="mt-2 text-xs text-amber-800">Presentation grade summary is limited to 5,000 records.</p>
+        ) : null}
         <div className="mt-5 grid gap-3 sm:grid-cols-2 lg:grid-cols-4">
           <StatCard label="Course offerings" value={offerings.length} />
           <StatCard
@@ -180,6 +208,7 @@ async function StaffReports({
           <StatCard label="Submitted work" value={submissions} />
           <StatCard label="Published quizzes" value={quizCounts.reduce((total, item) => total + item._count._all, 0)} />
           <StatCard label="Completed quiz results" value={quizResults._count._all} />
+          <StatCard label="Graded presentation entries" value={presentationGrades.length} />
           <StatCard
             label="Average quiz score"
             value={
@@ -196,13 +225,14 @@ async function StaffReports({
         {offerings.length ? (
           <div className="mt-3 overflow-hidden rounded-xl border border-slate-200 bg-white">
             <div className="overflow-x-auto">
-              <table className="w-full min-w-[640px] text-left text-sm">
+              <table className="w-full min-w-[760px] text-left text-sm">
                 <thead className="bg-slate-50 text-xs uppercase tracking-wide text-slate-500">
                   <tr>
                     <th className="px-4 py-3 font-semibold">Course offering</th>
                     <th className="px-4 py-3 font-semibold">Sessions</th>
                     <th className="px-4 py-3 font-semibold">Assignments</th>
                     <th className="px-4 py-3 font-semibold">Quizzes</th>
+                    <th className="px-4 py-3 font-semibold">Presentation grades</th>
                   </tr>
                 </thead>
                 <tbody className="divide-y divide-slate-100">
@@ -220,6 +250,12 @@ async function StaffReports({
                       <td className="px-4 py-3">{sessionsByOffering.get(offering.id) ?? 0}</td>
                       <td className="px-4 py-3">{assignmentsByOffering.get(offering.id) ?? 0}</td>
                       <td className="px-4 py-3">{quizzesByOffering.get(offering.id) ?? 0}</td>
+                      <td className="px-4 py-3">
+                        {presentationScoresByOffering.get(offering.id)?.length ?? 0}
+                        {presentationScoresByOffering.has(offering.id)
+                          ? ` · avg ${average(presentationScoresByOffering.get(offering.id) ?? [])}/100`
+                          : ""}
+                      </td>
                     </tr>
                   ))}
                 </tbody>
@@ -299,6 +335,7 @@ async function StudentReports({ userId }: { userId: string }) {
     gradedAssignments,
     quizResults,
     quizSummary,
+    presentationResults,
   ] =
     offeringIds.length
       ? await Promise.all([
@@ -354,12 +391,14 @@ async function StudentReports({ userId }: { userId: string }) {
           }),
           prisma.quizResult.findMany({
             where: {
+              manualReviewCount: 0,
               quizSession: {
                 userId,
                 status: "COMPLETED",
                 quiz: {
                   courseOfferingId: { in: offeringIds },
                   status: { in: ["PUBLISHED", "CLOSED", "ARCHIVED"] },
+                  showFinalScore: true,
                 },
               },
             },
@@ -384,20 +423,51 @@ async function StudentReports({ userId }: { userId: string }) {
           }),
           prisma.quizResult.aggregate({
             where: {
+              manualReviewCount: 0,
               quizSession: {
                 userId,
                 status: "COMPLETED",
                 quiz: {
                   courseOfferingId: { in: offeringIds },
                   status: { in: ["PUBLISHED", "CLOSED", "ARCHIVED"] },
+                  showFinalScore: true,
                 },
               },
             },
             _avg: { percentage: true },
             _count: { _all: true },
           }),
+          prisma.presentationGrade.findMany({
+            where: {
+              entry: {
+                assessment: {
+                  courseOfferingId: { in: offeringIds },
+                  resultsPublishedAt: { not: null },
+                },
+                participants: { some: { studentId: student.id } },
+              },
+            },
+            select: {
+              id: true,
+              score: true,
+              gradedAt: true,
+              entry: {
+                select: {
+                  title: true,
+                  assessment: {
+                    select: {
+                      title: true,
+                      courseOffering: { select: { course: { select: { code: true } } } },
+                    },
+                  },
+                },
+              },
+            },
+            orderBy: { gradedAt: "desc" },
+            take: 50,
+          }),
         ])
-      : [0, [], [], 0, [], { _avg: { percentage: null }, _count: { _all: 0 } }];
+      : [0, [], [], 0, [], { _avg: { percentage: null }, _count: { _all: 0 } }, []];
 
   const attendanceMarkCount = attendanceMarks.reduce(
     (total, { _count }) => total + _count._all,
@@ -425,6 +495,7 @@ async function StudentReports({ userId }: { userId: string }) {
           <StatCard label="Attendance marks" value={attendanceMarkCount} />
           <StatCard label="Graded assignments" value={gradedAssignments} />
           <StatCard label="Completed quizzes" value={quizSummary._count._all} />
+          <StatCard label="Published presentation results" value={presentationResults.length} />
           <StatCard
             label="Average quiz score"
             value={
@@ -448,6 +519,25 @@ async function StudentReports({ userId }: { userId: string }) {
             <p className="text-sm text-slate-500">No attendance marks recorded yet.</p>
           )}
         </div>
+      </section>
+
+      <section className="mt-8">
+        <h2 className="text-lg font-semibold">Published presentation results</h2>
+        {presentationResults.length ? (
+          <div className="mt-3 divide-y divide-slate-100 rounded-xl border border-slate-200 bg-white px-4">
+            {presentationResults.map((result) => (
+              <article key={result.id} className="flex flex-col gap-1 py-4 sm:flex-row sm:justify-between">
+                <div>
+                  <h3 className="text-sm font-semibold">{result.entry.assessment.title}: {result.entry.title}</h3>
+                  <p className="mt-1 text-xs text-slate-500">{result.entry.assessment.courseOffering.course.code} · {formatDate(result.gradedAt)}</p>
+                </div>
+                <p className="text-sm font-medium text-slate-700">{result.score.toFixed(2)}/100</p>
+              </article>
+            ))}
+          </div>
+        ) : (
+          <EmptyState>No published presentation results are available for your active enrolments.</EmptyState>
+        )}
       </section>
 
       <section className="mt-8">
@@ -581,4 +671,11 @@ function formatDate(value: Date) {
     dateStyle: "medium",
     timeZone: "Africa/Accra",
   }).format(value);
+}
+
+function average(scores: number[]) {
+  const valid = scores.filter((score) => Number.isFinite(score) && score >= 0 && score <= 100);
+  return valid.length
+    ? (valid.reduce((sum, score) => sum + score, 0) / valid.length).toFixed(2)
+    : "—";
 }
