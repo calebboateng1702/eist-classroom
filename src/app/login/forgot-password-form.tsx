@@ -19,10 +19,15 @@ export function ForgotPasswordForm() {
     const email = String(formData.get("email") ?? "").trim();
 
     try {
-      const result = await authClient.requestPasswordReset({
-        email,
-        redirectTo: "/reset-password",
-      });
+     const resetRedirect = new URL(
+  "/reset-password",
+  window.location.origin,
+).toString();
+
+const result = await authClient.requestPasswordReset({
+  email,
+  redirectTo: resetRedirect,
+});
       if (result.error) {
         setError("We could not send the reset email. Check your address and try again.");
       } else {
