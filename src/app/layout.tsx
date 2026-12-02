@@ -12,6 +12,8 @@ export const metadata: Metadata = {
     "The digital classroom and learning platform for EIST, KNUST.",
 };
 
+export const instant = false;
+
 export default async function RootLayout({ children }: { children: ReactNode }) {
   await connection();
 
