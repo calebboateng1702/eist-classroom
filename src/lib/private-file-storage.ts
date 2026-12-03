@@ -93,7 +93,7 @@ function validatePrivateDocumentFolder(folder: string) {
 
   const isValid =
     segments.length === 3 &&
-    ["submissions", "materials"].includes(segments[0]) &&
+    ["submissions", "materials", "quiz-proctoring", "quiz-videos"].includes(segments[0]) &&
     segments.slice(1).every((segment) => UUID_SEGMENT.test(segment));
 
   if (!isValid) {
@@ -106,7 +106,7 @@ function validatePrivateDocumentKey(key: string) {
 
   const isValid =
     segments.length === 5 &&
-    ["submissions", "materials"].includes(segments[0]) &&
+    ["submissions", "materials", "quiz-proctoring", "quiz-videos"].includes(segments[0]) &&
     segments.slice(1, 4).every((segment) => UUID_SEGMENT.test(segment)) &&
     segments[4].length > 0 &&
     segments[4].length <= 120 &&
@@ -442,6 +442,57 @@ export async function uploadPrivateDocument(
   return { key, fileName, fileSize: file.size, contentType };
 }
 
+export async function createPrivateUploadUrl(
+  folder: string,
+  fileName: string,
+): Promise<{ key: string; fileName: string; signedUrl: string }> {
+  validatePrivateDocumentFolder(folder);
+  const config = getStorageConfig();
+  const safeName = sanitizeFileName(fileName);
+  const key = `${folder}/${randomUUID()}/${safeName}`;
+  const encodedKey = key.split("/").map(encodeURIComponent).join("/");
+  const endpoint =
+    `${config.projectUrl}/storage/v1/object/upload/sign/` +
+    `${encodeURIComponent(config.bucket)}/${encodedKey}`;
+  const response = await fetch(endpoint, {
+    method: "POST",
+    headers: {
+      ...storageHeaders(config.serviceRoleKey),
+      "Content-Type": "application/json",
+    },
+    body: JSON.stringify({ upsert: false }),
+    cache: "no-store",
+  });
+  if (!response.ok) {
+    console.error("Private upload URL creation failed with status:", response.status);
+    throw new Error("A secure video upload could not be prepared.");
+  }
+
+  let payload: { url?: unknown };
+  try {
+    payload = (await response.json()) as { url?: unknown };
+  } catch {
+    throw new Error("The file-storage service returned an invalid upload URL.");
+  }
+  if (typeof payload.url !== "string" || !payload.url) {
+    throw new Error("The file-storage service returned an invalid upload URL.");
+  }
+  const signedUrl = payload.url.startsWith("https://")
+    ? new URL(payload.url)
+    : new URL(
+        `${config.projectUrl}/storage/v1/${payload.url.replace(/^\/+/, "")}`,
+      );
+  const expectedSignedPath =
+    `/storage/v1/object/upload/sign/${encodeURIComponent(config.bucket)}/${encodedKey}`;
+  if (
+    signedUrl.origin !== new URL(config.projectUrl).origin ||
+    signedUrl.pathname !== expectedSignedPath
+  ) {
+    throw new Error("The file-storage service returned an unsafe upload URL.");
+  }
+  return { key, fileName: safeName, signedUrl: signedUrl.toString() };
+}
+
 export async function deletePrivateDocument(key: string) {
   validatePrivateDocumentKey(key);
   const config = getStorageConfig();
@@ -456,9 +507,52 @@ export async function deletePrivateDocument(key: string) {
   }
 }
 
+export async function inspectPrivateDocument(
+  key: string,
+): Promise<{ fileSize: number; contentType: string; header: Uint8Array } | null> {
+  validatePrivateDocumentKey(key);
+  const config = getStorageConfig();
+  const headers = storageHeaders(config.serviceRoleKey);
+  const url = objectUrl(config.projectUrl, config.bucket, key);
+  const metadataResponse = await fetch(url, {
+    method: "HEAD",
+    headers,
+    cache: "no-store",
+  });
+  if (metadataResponse.status === 404) return null;
+  if (!metadataResponse.ok) {
+    console.error("Private document metadata lookup failed with status:", metadataResponse.status);
+    throw new Error("The uploaded file could not be verified.");
+  }
+  const fileSize = Number(metadataResponse.headers.get("content-length"));
+  const contentType = metadataResponse.headers.get("content-type")?.split(";")[0].trim();
+  if (!Number.isSafeInteger(fileSize) || fileSize < 0 || !contentType) {
+    throw new Error("The uploaded file has invalid storage metadata.");
+  }
+
+  const headerResponse = await fetch(url, {
+    method: "GET",
+    headers: { ...headers, Range: "bytes=0-11" },
+    cache: "no-store",
+  });
+  if (!headerResponse.ok || !headerResponse.body) {
+    console.error("Private document header lookup failed with status:", headerResponse.status);
+    throw new Error("The uploaded file could not be verified.");
+  }
+  const reader = headerResponse.body.getReader();
+  const firstChunk = await reader.read();
+  await reader.cancel();
+  return {
+    fileSize,
+    contentType,
+    header: firstChunk.value?.slice(0, 12) ?? new Uint8Array(),
+  };
+}
+
 export async function downloadPrivateDocument(
   key: string,
   fileName: string,
+  disposition: "attachment" | "inline" = "attachment",
 ): Promise<Response> {
   validatePrivateDocumentKey(key);
   const config = getStorageConfig();
@@ -480,7 +574,7 @@ export async function downloadPrivateDocument(
   );
   const headers = new Headers({
     "Cache-Control": "private, no-store",
-    "Content-Disposition": `attachment; filename="${fallbackName}"; filename*=UTF-8''${encodedName}`,
+    "Content-Disposition": `${disposition}; filename="${fallbackName}"; filename*=UTF-8''${encodedName}`,
     "Content-Type": response.headers.get("content-type") || "application/octet-stream",
     "X-Content-Type-Options": "nosniff",
   });

@@ -55,6 +55,19 @@ enum QuestionType {
   TRUE_FALSE
   MULTIPLE_SELECT
   SHORT_ANSWER
+  VIDEO_ANSWER
+}
+
+enum ProctoringAnalysisStatus {
+  PENDING
+  SUCCEEDED
+  FAILED
+}
+
+enum ProctoringReviewOutcome {
+  NO_CONCERN
+  NEEDS_FOLLOW_UP
+  INCONCLUSIVE
 }
 
 enum QuizStatus {
@@ -137,18 +150,19 @@ model User {
   staffProfile   Staff?
   userRoles      UserRole[]
 
-  courseAssignments    CourseStaff[]
-  uploadedMaterials    LearningMaterial[]
-  createdAssignments   Assignment[]
-  createdQuizzes       Quiz[]
-  createdAnnouncements Announcement[]
-  notifications        Notification[]
-  attendanceMarked     AttendanceRecord[]   @relation("AttendanceMarker")
-  submissionFeedback   SubmissionFeedback[]
-  auditLogs            AuditLog[]           @relation("AuditActor")
-  quizSessions         QuizSession[]
-  sessions             Session[]
-  accounts             Account[]
+  courseAssignments           CourseStaff[]
+  uploadedMaterials           LearningMaterial[]
+  createdAssignments          Assignment[]
+  createdQuizzes              Quiz[]
+  createdAnnouncements        Announcement[]
+  notifications               Notification[]
+  attendanceMarked            AttendanceRecord[]       @relation("AttendanceMarker")
+  submissionFeedback          SubmissionFeedback[]
+  auditLogs                   AuditLog[]               @relation("AuditActor")
+  quizSessions                QuizSession[]
+  reviewedProctoringSnapshots QuizProctoringSnapshot[] @relation("ProctoringReviewer")
+  sessions                    Session[]
+  accounts                    Account[]
 
   createdPresentationAssessments PresentationAssessment[] @relation("PresentationAssessmentCreator")
   gradedPresentations            PresentationGrade[]      @relation("PresentationGrader")
@@ -586,18 +600,19 @@ model SubmissionFeedback {
 // ─────────────────────────────────────────────
 
 model Quiz {
-  id                 String     @id @default(uuid()) @db.Uuid
-  courseOfferingId   String     @db.Uuid
-  createdById        String     @db.Uuid
-  title              String
-  instructions       String?
-  status             QuizStatus @default(DRAFT)
-  availableFrom      DateTime?
-  availableUntil     DateTime?
-  showFinalScore     Boolean    @default(true)
-  randomiseQuestions Boolean    @default(false)
-  createdAt          DateTime   @default(now())
-  updatedAt          DateTime   @updatedAt
+  id                      String     @id @default(uuid()) @db.Uuid
+  courseOfferingId        String     @db.Uuid
+  createdById             String     @db.Uuid
+  title                   String
+  instructions            String?
+  status                  QuizStatus @default(DRAFT)
+  availableFrom           DateTime?
+  availableUntil          DateTime?
+  showFinalScore          Boolean    @default(true)
+  randomiseQuestions      Boolean    @default(false)
+  webcamProctoringEnabled Boolean    @default(false)
+  createdAt               DateTime   @default(now())
+  updatedAt               DateTime   @updatedAt
 
   courseOffering CourseOffering @relation(fields: [courseOfferingId], references: [id], onDelete: Cascade)
   createdBy      User           @relation(fields: [createdById], references: [id])
@@ -647,36 +662,46 @@ model QuizSession {
   currentQuestionIndex Int               @default(0)
   questionOrder        Json
   questionSnapshot     Json
+  webcamConsentGiven   Boolean           @default(false)
+  webcamConsentAt      DateTime?
   createdAt            DateTime          @default(now())
 
-  quiz             Quiz                  @relation(fields: [quizId], references: [id])
-  user             User                  @relation(fields: [userId], references: [id])
-  questionAttempts QuizQuestionAttempt[]
-  result           QuizResult?
-  events           QuizEvent[]
+  quiz                Quiz                     @relation(fields: [quizId], references: [id])
+  user                User                     @relation(fields: [userId], references: [id])
+  questionAttempts    QuizQuestionAttempt[]
+  result              QuizResult?
+  events              QuizEvent[]
+  proctoringSnapshots QuizProctoringSnapshot[]
 
   @@index([quizId, status])
   @@index([userId, startedAt])
 }
 
 model QuizQuestionAttempt {
-  id             String    @id @default(uuid()) @db.Uuid
-  quizSessionId  String    @db.Uuid
-  questionId     String    @db.Uuid
-  startedAt      DateTime  @default(now())
-  deadlineAt     DateTime
-  submittedAt    DateTime?
-  response       Json?
-  pointsAwarded  Float     @default(0)
-  isCorrect      Boolean?
-  timedOut       Boolean   @default(false)
-  manualFeedback String?
-  gradedAt       DateTime?
+  id               String    @id @default(uuid()) @db.Uuid
+  quizSessionId    String    @db.Uuid
+  questionId       String    @db.Uuid
+  startedAt        DateTime  @default(now())
+  deadlineAt       DateTime
+  submittedAt      DateTime?
+  response         Json?
+  pointsAwarded    Float     @default(0)
+  isCorrect        Boolean?
+  timedOut         Boolean   @default(false)
+  manualFeedback   String?
+  gradedAt         DateTime?
+  videoStorageKey  String?
+  videoFileName    String?
+  videoContentType String?
+  videoSizeBytes   Int?
+  videoUploadedAt  DateTime?
+  videoExpiresAt   DateTime?
 
   quizSession QuizSession  @relation(fields: [quizSessionId], references: [id], onDelete: Cascade)
   question    QuizQuestion @relation(fields: [questionId], references: [id])
 
   @@unique([quizSessionId, questionId])
+  @@index([videoExpiresAt])
 }
 
 model QuizResult {
@@ -703,6 +728,30 @@ model QuizEvent {
   quizSession QuizSession @relation(fields: [quizSessionId], references: [id], onDelete: Cascade)
 
   @@index([quizSessionId, createdAt])
+}
+
+model QuizProctoringSnapshot {
+  id             String                   @id @default(uuid()) @db.Uuid
+  quizSessionId  String                   @db.Uuid
+  storageKey     String
+  captureSlot    Int
+  capturedAt     DateTime                 @default(now())
+  expiresAt      DateTime
+  analysisStatus ProctoringAnalysisStatus @default(PENDING)
+  flags          Json?
+  hasFlags       Boolean                  @default(false)
+  reviewedAt     DateTime?
+  reviewedById   String?                  @db.Uuid
+  reviewOutcome  ProctoringReviewOutcome?
+  reviewNote     String?
+
+  quizSession QuizSession @relation(fields: [quizSessionId], references: [id], onDelete: Cascade)
+  reviewedBy  User?       @relation("ProctoringReviewer", fields: [reviewedById], references: [id], onDelete: SetNull)
+
+  @@unique([quizSessionId, captureSlot])
+  @@index([quizSessionId, capturedAt])
+  @@index([expiresAt])
+  @@index([hasFlags, capturedAt])
 }
 
 // ─────────────────────────────────────────────

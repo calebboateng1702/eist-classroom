@@ -21,6 +21,8 @@ domain. The current data model is EIST-specific and is not multi-tenant SaaS.
    To enable the optional Gemini AI features, set `GEMINI_API_KEY` and, if
    needed, `GEMINI_MODEL` in the server environment. The default model is
    `gemini-3.5-flash-lite`; never expose the API key to the browser or commit it.
+   To enable scheduled quiz-media cleanup, set a private `CRON_SECRET` in the
+   deployment environment.
 5. Apply migrations with `npx prisma migrate dev`.
 6. Generate the Prisma client with `npx prisma generate`.
 7. Seed roles and permissions with `npm run db:seed`.
@@ -60,6 +62,16 @@ signed-in operator are protected from status changes there.
   secret and optionally set `GEMINI_MODEL`; use separate credentials for
   staging and production, and complete the required data-controller review
   before sending course materials or aggregates to Google Gemini.
+- Webcam proctoring is optional per quiz and requires explicit student consent.
+  Consented still images are sent to Google Gemini every 15 seconds; no facial
+  recognition, audio, or continuous video is used. Only authorized course
+  staff can review the images, and AI signals require human review and never
+  change grades automatically. Students can decline or continue after camera
+  failure without grade impact. Snapshots expire 30 days after quiz completion.
+  Recorded video answers are student-started, up to 120 seconds and 10 MB, and
+  expire 30 days after grading; ungraded answers are retained until grading.
+  Complete the data-controller and provider review before enabling either
+  feature.
 - Apply reviewed migrations with `npx prisma migrate deploy`; do not use
   `migrate dev` against production.
 - Provision administrator accounts through a controlled operator workflow and
@@ -76,17 +88,23 @@ signed-in operator are protected from status changes there.
 - Configure trusted proxy/IP headers for the selected hosting provider and
   review rate limits, database access, backups, retention, and incident response
   before launch.
-- To enable private document uploads, create a **private** Supabase Storage
-  bucket named `eist-documents` (or set `SUPABASE_STORAGE_BUCKET`) with a 10 MB
+- To enable private document and quiz-media uploads, create a **private**
+  Supabase Storage bucket named `eist-documents` (or set
+  `SUPABASE_STORAGE_BUCKET`) with a 10 MB
   file-size limit. Set `SUPABASE_URL` and `SUPABASE_SECRET_KEY` (or the legacy
   `SUPABASE_SERVICE_ROLE_KEY`) through
   the hosting provider's secret manager; never expose the service-role key to
   the browser or commit it. The application accepts PDF, DOCX, PPTX, XLSX, and
-  TXT files, validates their extension, MIME type, and basic signature, and
-  streams them through an authenticated application route after checking the
-  signed-in user's enrollment or assigned staff permissions. Downloads do not
-  expose shareable Supabase signed URLs. Configure the bucket's allowed MIME
-  types to match those formats.
+  TXT files, JPEG snapshots, and WebM/MP4/QuickTime video. Configure the
+  bucket's allowed MIME types to match those formats and enforce its 10 MB
+  limit because video uploads use short-lived signed upload URLs. Private
+  downloads stream through authenticated application routes after checking
+  the signed-in user's permissions; snapshots are hidden during active
+  attempts. Downloads do not expose shareable Supabase signed URLs.
+- Set a strong random `CRON_SECRET` in Vercel Production. The daily Vercel Cron
+  defined in `vercel.json` calls `/api/cron/quiz-media-retention` to remove
+  expired snapshots and graded video answers; the endpoint fails closed when
+  the secret is missing.
 - Configure the trusted reverse proxy to set/overwrite `X-Real-IP`; attendance
   and password audit records use that header and record the user agent.
 - Security headers are configured in `next.config.ts`, and a nonce-based CSP
@@ -114,7 +132,8 @@ Before the first public release:
 2. Give staging a stable HTTPS URL and set its `BETTER_AUTH_URL` to that exact
    origin in Vercel's Preview environment. Set `BETTER_AUTH_SECRET`,
    `DATABASE_URL`, `RESEND_API_KEY`, `EMAIL_FROM`, `SUPABASE_URL`, and
-   `SUPABASE_SECRET_KEY` in the appropriate Vercel environment scopes. Use a
+   `SUPABASE_SECRET_KEY`, and `CRON_SECRET` in the appropriate Vercel
+   environment scopes. Use a
    separate private storage bucket for staging. Never reuse staging secrets in
    Production or commit them.
 3. Verify the sender domain and `EMAIL_FROM` in Resend, then test password

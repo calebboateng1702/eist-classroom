@@ -6,18 +6,20 @@ import {
   isPendingManualReview,
 } from "./quiz-manual-review";
 
-test("manual review counts only answered, submitted theory responses not yet graded", () => {
+test("manual review counts answered theory and video responses not yet graded", () => {
   const attempts = [
     { response: "A considered answer", questionType: "SHORT_ANSWER", timedOut: false, gradedAt: null },
+    { response: { kind: "video" }, questionType: "VIDEO_ANSWER", timedOut: false, gradedAt: null },
     { response: "   ", questionType: "SHORT_ANSWER", timedOut: false, gradedAt: null },
     { response: "Submitted late", questionType: "SHORT_ANSWER", timedOut: true, gradedAt: null },
     { response: "Already reviewed", questionType: "SHORT_ANSWER", timedOut: false, gradedAt: new Date() },
     { response: ["option-id"], questionType: "MULTIPLE_CHOICE", timedOut: false, gradedAt: null },
   ];
 
-  assert.equal(countPendingManualReviews(attempts), 1);
+  assert.equal(countPendingManualReviews(attempts), 2);
   assert.equal(isPendingManualReview(attempts[0]), true);
-  assert.equal(isPendingManualReview(attempts[1]), false);
+  assert.equal(isPendingManualReview(attempts[1]), true);
+  assert.equal(isPendingManualReview(attempts[2]), false);
 });
 
 test("quiz response detection handles choice arrays and non-empty text", () => {

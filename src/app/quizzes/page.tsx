@@ -1,14 +1,17 @@
 import Link from "next/link";
+import Image from "next/image";
 import { redirect } from "next/navigation";
 import { Suspense, type ReactNode } from "react";
 import {
   CreateQuizForm,
   GradeShortAnswerForm,
   PublishQuizButton,
+  ProctoringSnapshotReviewForm,
   StartQuizButton,
 } from "@/app/quizzes/forms";
 import { getCurrentUser } from "@/lib/current-user";
 import { isAiSupportedMaterial } from "@/lib/course-material-ai";
+import { readProctoringFlags } from "@/lib/quiz-proctoring";
 import { prisma } from "@/lib/prisma";
 import { WorkspaceHeader as WorkspaceNavigationHeader } from "@/app/workspace-header";
 
@@ -125,6 +128,7 @@ async function StaffQuizzes({
           availableUntil: true,
           showFinalScore: true,
           randomiseQuestions: true,
+          webcamProctoringEnabled: true,
           createdAt: true,
           courseOffering: {
             select: {
@@ -156,6 +160,7 @@ async function StaffQuizzes({
               status: true,
               startedAt: true,
               completedAt: true,
+              webcamConsentGiven: true,
               user: {
                 select: {
                   firstName: true,
@@ -185,11 +190,12 @@ async function StaffQuizzes({
   const attemptIds = quizzes
     .filter((quiz) => canViewResultsForOffering(quiz.courseOffering.id))
     .flatMap((quiz) => quiz.attempts.map(({ id }) => id));
-  const theoryAnswers = attemptIds.length
+  const manualAnswers = attemptIds.length
     ? await prisma.quizQuestionAttempt.findMany({
         where: {
           quizSessionId: { in: attemptIds },
-          question: { type: "SHORT_ANSWER" },
+          quizSession: { status: "COMPLETED" },
+          question: { type: { in: ["SHORT_ANSWER", "VIDEO_ANSWER"] } },
           submittedAt: { not: null },
           timedOut: false,
         },
@@ -201,18 +207,72 @@ async function StaffQuizzes({
           pointsAwarded: true,
           manualFeedback: true,
           gradedAt: true,
+          videoStorageKey: true,
+          videoFileName: true,
+          videoUploadedAt: true,
           question: {
-            select: { prompt: true, points: true, answerGuide: true },
+            select: { prompt: true, points: true, answerGuide: true, type: true },
           },
         },
         orderBy: { submittedAt: "desc" },
       })
     : [];
-  const theoryAnswersBySession = new Map<string, typeof theoryAnswers>();
-  for (const answer of theoryAnswers) {
-    const answers = theoryAnswersBySession.get(answer.quizSessionId) ?? [];
+  const manualAnswersBySession = new Map<string, typeof manualAnswers>();
+  for (const answer of manualAnswers) {
+    const answers = manualAnswersBySession.get(answer.quizSessionId) ?? [];
     answers.push(answer);
-    theoryAnswersBySession.set(answer.quizSessionId, answers);
+    manualAnswersBySession.set(answer.quizSessionId, answers);
+  }
+  const proctoringSnapshots = attemptIds.length
+    ? await prisma.quizProctoringSnapshot.findMany({
+        where: {
+          quizSessionId: { in: attemptIds },
+          expiresAt: { gt: new Date() },
+          quizSession: { status: { not: "IN_PROGRESS" } },
+          OR: [
+            { hasFlags: true },
+            { analysisStatus: { in: ["PENDING", "FAILED"] } },
+          ],
+        },
+        select: {
+          id: true,
+          quizSessionId: true,
+          capturedAt: true,
+          analysisStatus: true,
+          flags: true,
+          reviewedAt: true,
+          reviewOutcome: true,
+          reviewNote: true,
+          reviewedBy: {
+            select: { firstName: true, lastName: true },
+          },
+        },
+        orderBy: { capturedAt: "desc" },
+        take: 1000,
+      })
+    : [];
+  const snapshotsBySession = new Map<string, typeof proctoringSnapshots>();
+  for (const snapshot of proctoringSnapshots) {
+    const snapshots = snapshotsBySession.get(snapshot.quizSessionId) ?? [];
+    snapshots.push(snapshot);
+    snapshotsBySession.set(snapshot.quizSessionId, snapshots);
+  }
+  const webcamUnavailableEvents = attemptIds.length
+    ? await prisma.quizEvent.findMany({
+        where: {
+          quizSessionId: { in: attemptIds },
+          eventType: "WEBCAM_UNAVAILABLE",
+        },
+        select: { id: true, quizSessionId: true, createdAt: true },
+        orderBy: { createdAt: "desc" },
+        take: 1000,
+      })
+    : [];
+  const webcamUnavailableBySession = new Map<string, typeof webcamUnavailableEvents>();
+  for (const event of webcamUnavailableEvents) {
+    const events = webcamUnavailableBySession.get(event.quizSessionId) ?? [];
+    events.push(event);
+    webcamUnavailableBySession.set(event.quizSessionId, events);
   }
   return (
     <main className="workspace-page mx-auto min-h-screen max-w-6xl px-5 py-8 text-slate-900 sm:px-8 sm:py-10">
@@ -251,6 +311,7 @@ async function StaffQuizzes({
                       </p>
                       <p className="mt-2 text-xs text-slate-500">
                         {quiz.questions.length} questions
+                        {quiz.webcamProctoringEnabled ? " · optional webcam snapshots" : ""}
                         {quiz.availableFrom
                           ? ` · Opens ${formatDate(quiz.availableFrom)} (GMT)`
                           : ""}
@@ -302,14 +363,58 @@ async function StaffQuizzes({
                                     {attempt.result.answeredCount} answered ·{" "}
                                     {attempt.result.unansweredCount} unanswered
                                     {attempt.result.manualReviewCount
-                                      ? ` · ${attempt.result.manualReviewCount} theory answer(s) to grade`
+                                      ? ` · ${attempt.result.manualReviewCount} written/video answer(s) to grade`
                                       : ""}
                                   </p>
                                 ) : null}
                               </div>
                             </div>
-                            {theoryAnswersBySession.get(attempt.id)?.map((answer) => (
-                              typeof answer.response === "string" && answer.response.trim() ? (
+                            {manualAnswersBySession.get(attempt.id)?.map((answer) => {
+                              const videoResponse =
+                                typeof answer.response === "object" &&
+                                answer.response !== null &&
+                                "kind" in answer.response &&
+                                answer.response.kind === "video";
+                              if (videoResponse) {
+                                const videoAvailable =
+                                  answer.videoStorageKey &&
+                                  answer.videoFileName &&
+                                  answer.videoUploadedAt;
+                                return (
+                                  <div key={answer.id}>
+                                    {videoAvailable ? (
+                                      <video
+                                        controls
+                                        preload="metadata"
+                                        src={`/api/quizzes/attempt/${attempt.id}/video/${answer.id}`}
+                                        className="mb-2 aspect-video w-full max-w-xl rounded-lg bg-black"
+                                      >
+                                        Your browser cannot play this video.
+                                      </video>
+                                    ) : (
+                                      <p className="mb-2 rounded-lg bg-slate-50 p-3 text-sm text-slate-600">
+                                        This video answer is no longer available.
+                                      </p>
+                                    )}
+                                    {videoAvailable || answer.gradedAt ? (
+                                      <GradeShortAnswerForm
+                                        quizSessionId={attempt.id}
+                                        questionId={answer.questionId}
+                                        prompt={answer.question.prompt}
+                                        answer="Video response submitted."
+                                        answerType="video"
+                                        points={answer.question.points}
+                                        answerGuide={answer.question.answerGuide}
+                                        currentScore={answer.pointsAwarded}
+                                        currentFeedback={answer.manualFeedback ?? ""}
+                                        isGraded={Boolean(answer.gradedAt)}
+                                      />
+                                    ) : null}
+                                  </div>
+                                );
+                              }
+                              return typeof answer.response === "string" &&
+                                answer.response.trim() ? (
                                 <GradeShortAnswerForm
                                   key={answer.id}
                                   quizSessionId={attempt.id}
@@ -322,8 +427,98 @@ async function StaffQuizzes({
                                   currentFeedback={answer.manualFeedback ?? ""}
                                   isGraded={Boolean(answer.gradedAt)}
                                 />
-                              ) : null
-                            ))}
+                              ) : null;
+                            })}
+                            {(snapshotsBySession.get(attempt.id)?.length ||
+                              webcamUnavailableBySession.get(attempt.id)?.length) ? (
+                              <section className="rounded-lg border border-amber-200 bg-amber-50 p-4">
+                                <h4 className="text-sm font-semibold text-amber-950">
+                                  Webcam review signals
+                                </h4>
+                                <p className="mt-1 text-xs leading-5 text-amber-900">
+                                  AI flags are advisory, not proof. Verify each signal
+                                  yourself; webcam availability and these flags never
+                                  change grades automatically. Snapshots are not
+                                  available during an active attempt.
+                                </p>
+                                {snapshotsBySession.get(attempt.id)?.map((snapshot) => {
+                                  const flags = readProctoringFlags(snapshot.flags);
+                                  const flagLabels = [
+                                    ["extraPerson", "Extra person"],
+                                    ["secondDevice", "Second device"],
+                                    ["cameraBlocked", "Camera blocked"],
+                                    ["notInFrame", "No person in frame"],
+                                  ] as const;
+                                  const activeFlags = flags
+                                    ? flagLabels
+                                        .filter(([key]) => flags[key])
+                                        .map(([, label]) => label)
+                                    : [];
+                                  return (
+                                    <article
+                                      key={snapshot.id}
+                                      className="mt-3 rounded-lg border border-amber-200 bg-white p-3"
+                                    >
+                                      <div className="flex flex-col gap-3 sm:flex-row">
+                                        <a
+                                          href={`/api/quizzes/attempt/${attempt.id}/proctoring/${snapshot.id}`}
+                                          target="_blank"
+                                          rel="noreferrer"
+                                          className="block w-full max-w-48"
+                                        >
+                                          <Image
+                                            src={`/api/quizzes/attempt/${attempt.id}/proctoring/${snapshot.id}`}
+                                            alt={`Webcam snapshot captured ${formatDate(snapshot.capturedAt)}`}
+                                            width={192}
+                                            height={108}
+                                            unoptimized
+                                            className="aspect-video w-full rounded-md bg-slate-100 object-cover"
+                                          />
+                                        </a>
+                                        <div className="text-sm">
+                                          <p className="font-medium text-slate-800">
+                                            {formatDate(snapshot.capturedAt)}
+                                          </p>
+                                          <p className="mt-1 text-xs text-slate-600">
+                                            {snapshot.analysisStatus === "PENDING"
+                                              ? "AI analysis pending"
+                                              : snapshot.analysisStatus === "FAILED"
+                                                ? "AI analysis unavailable"
+                                                : activeFlags.length
+                                                  ? `AI signal: ${activeFlags.join(", ")}`
+                                                  : "No AI signals"}
+                                          </p>
+                                          {snapshot.reviewedAt ? (
+                                            <p className="mt-1 text-xs text-slate-500">
+                                              Reviewed
+                                              {snapshot.reviewedBy
+                                                ? ` by ${snapshot.reviewedBy.firstName} ${snapshot.reviewedBy.lastName}`
+                                                : ""}
+                                              {" · "}
+                                              {snapshot.reviewOutcome?.replaceAll("_", " ")}
+                                            </p>
+                                          ) : null}
+                                        </div>
+                                      </div>
+                                      <ProctoringSnapshotReviewForm
+                                        snapshotId={snapshot.id}
+                                        outcome={snapshot.reviewOutcome}
+                                        note={snapshot.reviewNote ?? ""}
+                                      />
+                                    </article>
+                                  );
+                                })}
+                                {webcamUnavailableBySession.get(attempt.id)?.map((event) => (
+                                  <p
+                                    key={event.id}
+                                    className="mt-3 rounded-lg bg-white p-3 text-sm text-slate-700"
+                                  >
+                                    Webcam unavailable. This event is not used to
+                                    grade the attempt. · {formatDate(event.createdAt)}
+                                  </p>
+                                ))}
+                              </section>
+                            ) : null}
                           </div>
                         ))}
                         {quiz.attempts.length >= 200 ? (
@@ -404,6 +599,7 @@ async function StudentQuizzes({ userId }: { userId: string }) {
           availableFrom: true,
           availableUntil: true,
           showFinalScore: true,
+          webcamProctoringEnabled: true,
           questions: { select: { id: true }, take: 30 },
           attempts: {
             where: { userId: userId },
@@ -412,6 +608,7 @@ async function StudentQuizzes({ userId }: { userId: string }) {
               status: true,
               startedAt: true,
               completedAt: true,
+              webcamConsentGiven: true,
               result: {
                 select: {
                   totalScore: true,
@@ -473,6 +670,7 @@ async function StudentQuizzes({ userId }: { userId: string }) {
                         {quiz.courseOffering.academicYear.code},{" "}
                         {quiz.courseOffering.semester.name} ·{" "}
                         {quiz.questions.length} questions
+                        {quiz.webcamProctoringEnabled ? " · optional webcam snapshots" : ""}
                       </p>
                       {quiz.availableUntil ? (
                         <p className="mt-2 text-xs text-slate-500">
@@ -492,10 +690,10 @@ async function StudentQuizzes({ userId }: { userId: string }) {
                   {latestAttempt?.result && latestAttempt.result.manualReviewCount > 0 ? (
                     <div className="mt-4 rounded-lg border border-amber-200 bg-amber-50 p-4">
                       <p className="text-sm font-semibold text-amber-950">
-                        Your theory answers are awaiting lecturer review.
+                        Your written and video answers are awaiting lecturer review.
                       </p>
                       <p className="mt-1 text-sm text-amber-900">
-                        Your score will be available after all written answers are graded.
+                        Your score will be available after all written and video answers are graded.
                       </p>
                     </div>
                   ) : latestAttempt?.result ? (
@@ -508,19 +706,30 @@ async function StudentQuizzes({ userId }: { userId: string }) {
                     </div>
                   ) : null}
                   {latestAttempt?.status === "IN_PROGRESS" ? (
-                    <Link
-                      href={`/quizzes/attempt/${latestAttempt.id}`}
-                      className="mt-4 inline-flex rounded-lg bg-[#006b3f] px-4 py-2.5 text-sm font-semibold text-white hover:bg-[#005531]"
-                    >
-                      Resume quiz
-                    </Link>
+                    quiz.webcamProctoringEnabled ? (
+                      <StartQuizButton
+                        quizId={quiz.id}
+                        webcamProctoringEnabled
+                        defaultWebcamConsent={latestAttempt.webcamConsentGiven}
+                      />
+                    ) : (
+                      <Link
+                        href={`/quizzes/attempt/${latestAttempt.id}`}
+                        className="mt-4 inline-flex rounded-lg bg-[#006b3f] px-4 py-2.5 text-sm font-semibold text-white hover:bg-[#005531]"
+                      >
+                        Resume quiz
+                      </Link>
+                    )
                   ) : latestAttempt ? (
                     <p className="mt-4 rounded-lg bg-slate-50 px-3 py-2 text-sm text-slate-600">
                       Attempt used ({latestAttempt.status.replaceAll("_", " ").toLowerCase()}).
                       Retakes are not allowed.
                     </p>
                   ) : isAvailable ? (
-                    <StartQuizButton quizId={quiz.id} />
+                    <StartQuizButton
+                      quizId={quiz.id}
+                      webcamProctoringEnabled={quiz.webcamProctoringEnabled}
+                    />
                   ) : (
                     <p className="mt-4 text-sm text-slate-500">
                       This quiz is closed.

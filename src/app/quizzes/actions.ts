@@ -28,6 +28,11 @@ import {
   QuizProgressError,
 } from "@/lib/quiz-attempt-progress";
 import { countPendingManualReviews } from "@/lib/quiz-manual-review";
+import {
+  addQuizMediaRetentionDays,
+  MAX_VIDEO_ANSWER_SECONDS,
+} from "@/lib/quiz-proctoring";
+import { canViewQuizResults } from "@/lib/quiz-media-access";
 
 export type QuizActionState = {
   error?: string;
@@ -40,7 +45,12 @@ export type QuizActionState = {
 
 export type QuizQuestionDraft = {
   prompt: string;
-  type: "MULTIPLE_CHOICE" | "TRUE_FALSE" | "MULTIPLE_SELECT" | "SHORT_ANSWER";
+  type:
+    | "MULTIPLE_CHOICE"
+    | "TRUE_FALSE"
+    | "MULTIPLE_SELECT"
+    | "SHORT_ANSWER"
+    | "VIDEO_ANSWER";
   points: number;
   timeLimitSeconds: number;
   answerGuide: string;
@@ -73,7 +83,13 @@ const localDateTimeSchema = z
 const quizQuestionSchema = z
   .object({
     prompt: z.string().trim().min(3).max(3000),
-    type: z.enum(["MULTIPLE_CHOICE", "TRUE_FALSE", "MULTIPLE_SELECT", "SHORT_ANSWER"]),
+    type: z.enum([
+      "MULTIPLE_CHOICE",
+      "TRUE_FALSE",
+      "MULTIPLE_SELECT",
+      "SHORT_ANSWER",
+      "VIDEO_ANSWER",
+    ]),
     points: z.number().finite().positive().max(1000),
     timeLimitSeconds: z.number().int().min(15).max(900),
     answerGuide: z.string().trim().max(8000).optional(),
@@ -85,17 +101,24 @@ const quizQuestionSchema = z
     ).max(8),
   })
   .superRefine((question, context) => {
-    if (question.type === "SHORT_ANSWER") {
+    if (question.type === "VIDEO_ANSWER" && question.timeLimitSeconds > MAX_VIDEO_ANSWER_SECONDS) {
+      context.addIssue({
+        code: "custom",
+        message: `Video-answer questions cannot exceed ${MAX_VIDEO_ANSWER_SECONDS} seconds.`,
+      });
+    }
+
+    if (question.type === "SHORT_ANSWER" || question.type === "VIDEO_ANSWER") {
       if (question.options.length) {
         context.addIssue({
           code: "custom",
-          message: "Short-answer questions must not contain answer options.",
+          message: "Written and video questions must not contain answer options.",
         });
       }
       if (!question.answerGuide?.trim()) {
         context.addIssue({
           code: "custom",
-          message: "Add a suggested answer or marking guide for every theory question.",
+          message: "Add a marking guide for every written or video question.",
         });
       }
       return;
@@ -137,6 +160,7 @@ const createQuizSchema = z.object({
   instructions: z.string().trim().max(5000),
   showFinalScore: z.boolean(),
   randomiseQuestions: z.boolean(),
+  webcamProctoringEnabled: z.boolean(),
   availableFrom: localDateTimeSchema.optional(),
   availableUntil: localDateTimeSchema.optional(),
   questions: z.array(quizQuestionSchema).min(1).max(30),
@@ -145,7 +169,13 @@ const createQuizSchema = z.object({
 const questionSnapshotSchema = z.object({
   id: uuidSchema,
   prompt: z.string(),
-  type: z.enum(["MULTIPLE_CHOICE", "TRUE_FALSE", "MULTIPLE_SELECT", "SHORT_ANSWER"]),
+  type: z.enum([
+    "MULTIPLE_CHOICE",
+    "TRUE_FALSE",
+    "MULTIPLE_SELECT",
+    "SHORT_ANSWER",
+    "VIDEO_ANSWER",
+  ]),
   points: z.number(),
   timeLimitSeconds: z.number(),
   options: z.array(z.object({ id: uuidSchema, text: z.string(), isCorrect: z.boolean() })),
@@ -238,6 +268,7 @@ export async function createQuiz(
     instructions: readString(formData, "instructions"),
     showFinalScore: formData.get("showFinalScore") === "on",
     randomiseQuestions: formData.get("randomiseQuestions") === "on",
+    webcamProctoringEnabled: formData.get("webcamProctoringEnabled") === "on",
     availableFrom: readOptionalDateTime(formData, "availableFrom"),
     availableUntil: readOptionalDateTime(formData, "availableUntil"),
     questions: parseQuestions(readString(formData, "questions")),
@@ -307,12 +338,15 @@ export async function createQuiz(
           availableUntil: parsed.data.availableUntil,
           showFinalScore: parsed.data.showFinalScore,
           randomiseQuestions: parsed.data.randomiseQuestions,
+          webcamProctoringEnabled: parsed.data.webcamProctoringEnabled,
           questions: {
             create: parsed.data.questions.map((question, index) => ({
               prompt: question.prompt,
               type: question.type,
               answerGuide:
-                question.type === "SHORT_ANSWER" ? question.answerGuide : null,
+                question.type === "SHORT_ANSWER" || question.type === "VIDEO_ANSWER"
+                  ? question.answerGuide
+                  : null,
               points: question.points,
               timeLimitSeconds: question.timeLimitSeconds,
               position: index,
@@ -732,6 +766,7 @@ export async function startQuiz(
         id: true,
         title: true,
         randomiseQuestions: true,
+        webcamProctoringEnabled: true,
         availableFrom: true,
         availableUntil: true,
         courseOffering: {
@@ -762,6 +797,8 @@ export async function startQuiz(
     if (!quiz || !quiz.questions.length) {
       throw new QuizActionError("This quiz is unavailable.");
     }
+    const webcamConsentGiven =
+      quiz.webcamProctoringEnabled && formData.get("webcamConsent") === "on";
 
     const enrollment = await prisma.classEnrollment.findFirst({
       where: {
@@ -778,9 +815,39 @@ export async function startQuiz(
 
     const activeAttempt = await prisma.quizSession.findFirst({
       where: { quizId: quiz.id, userId: user.id, status: "IN_PROGRESS" },
-      select: { id: true },
+      select: { id: true, webcamConsentGiven: true },
     });
     if (activeAttempt) {
+      if (
+        quiz.webcamProctoringEnabled &&
+        activeAttempt.webcamConsentGiven !== webcamConsentGiven
+      ) {
+        const consentAt = webcamConsentGiven ? new Date() : null;
+        await prisma.$transaction(async (transaction) => {
+          const updated = await transaction.quizSession.updateMany({
+            where: {
+              id: activeAttempt.id,
+              userId: user.id,
+              status: "IN_PROGRESS",
+              webcamConsentGiven: activeAttempt.webcamConsentGiven,
+            },
+            data: {
+              webcamConsentGiven,
+              webcamConsentAt: consentAt,
+            },
+          });
+          if (updated.count) {
+            await transaction.quizEvent.create({
+              data: {
+                quizSessionId: activeAttempt.id,
+                eventType: webcamConsentGiven
+                  ? "PROCTORING_CONSENT_GRANTED"
+                  : "PROCTORING_CONSENT_WITHDRAWN",
+              },
+            });
+          }
+        });
+      }
       return {
         success: "Resuming your quiz attempt.",
         sessionId: activeAttempt.id,
@@ -874,9 +941,29 @@ export async function startQuiz(
             userId: user.id,
             status: "IN_PROGRESS",
           },
-          select: { id: true },
+          select: { id: true, webcamConsentGiven: true },
         });
         if (activeAttempt) {
+          if (
+            quiz.webcamProctoringEnabled &&
+            activeAttempt.webcamConsentGiven !== webcamConsentGiven
+          ) {
+            await transaction.quizSession.update({
+              where: { id: activeAttempt.id },
+              data: {
+                webcamConsentGiven,
+                webcamConsentAt: webcamConsentGiven ? new Date() : null,
+              },
+            });
+            await transaction.quizEvent.create({
+              data: {
+                quizSessionId: activeAttempt.id,
+                eventType: webcamConsentGiven
+                  ? "PROCTORING_CONSENT_GRANTED"
+                  : "PROCTORING_CONSENT_WITHDRAWN",
+              },
+            });
+          }
           return activeAttempt;
         }
 
@@ -907,6 +994,8 @@ export async function startQuiz(
               questions: validatedSnapshot.data,
             } as Prisma.InputJsonObject,
             currentQuestionIndex: 0,
+            webcamConsentGiven,
+            webcamConsentAt: webcamConsentGiven ? questionStartedAt : null,
           },
           select: { id: true },
         });
@@ -928,6 +1017,16 @@ export async function startQuiz(
             details: { questionCount: questions.length },
           },
         });
+        if (quiz.webcamProctoringEnabled) {
+          await transaction.quizEvent.create({
+            data: {
+              quizSessionId: session.id,
+              eventType: webcamConsentGiven
+                ? "PROCTORING_CONSENT_GRANTED"
+                : "PROCTORING_CONSENT_DECLINED",
+            },
+          });
+        }
         await transaction.auditLog.create({
           data: {
             actorId: user.id,
@@ -1107,6 +1206,8 @@ export async function gradeShortAnswer(
         submittedAt: true,
         timedOut: true,
         gradedAt: true,
+        videoStorageKey: true,
+        videoUploadedAt: true,
         question: { select: { type: true, points: true } },
         quizSession: {
           select: {
@@ -1122,8 +1223,11 @@ export async function gradeShortAnswer(
         },
       },
     });
-    if (!attempt || attempt.question.type !== "SHORT_ANSWER") {
-      throw new QuizActionError("This theory answer is no longer available.");
+    if (
+      !attempt ||
+      !["SHORT_ANSWER", "VIDEO_ANSWER"].includes(attempt.question.type)
+    ) {
+      throw new QuizActionError("This manual-review answer is no longer available.");
     }
     const actor = await getQuizManager(attempt.quizSession.quiz.courseOfferingId);
     if (
@@ -1146,11 +1250,27 @@ export async function gradeShortAnswer(
         throw new QuizActionError("You can only grade results for your assigned offerings.");
       }
     }
+
+
     if (attempt.quizSession.status !== "COMPLETED" || !attempt.submittedAt || attempt.timedOut) {
-      throw new QuizActionError("Only submitted theory answers from completed quizzes can be graded.");
+      throw new QuizActionError("Only submitted answers from completed quizzes can be graded.");
     }
-    if (typeof attempt.response !== "string" || !attempt.response.trim()) {
-      throw new QuizActionError("This theory question has no answer to grade.");
+    if (
+      attempt.question.type === "SHORT_ANSWER" &&
+      (typeof attempt.response !== "string" || !attempt.response.trim())
+    ) {
+      throw new QuizActionError("This written question has no answer to grade.");
+    }
+    if (
+      attempt.question.type === "VIDEO_ANSWER" &&
+      (!attempt.videoStorageKey ||
+        !attempt.videoUploadedAt ||
+        typeof attempt.response !== "object" ||
+        attempt.response === null ||
+        !("kind" in attempt.response) ||
+        attempt.response.kind !== "video")
+    ) {
+      throw new QuizActionError("This video question has no answer to grade.");
     }
     if (parsed.data.score > attempt.question.points) {
       throw new QuizActionError("The awarded score cannot exceed the question's point value.");
@@ -1191,18 +1311,27 @@ export async function gradeShortAnswer(
             submittedAt: true,
             timedOut: true,
             gradedAt: true,
+            videoStorageKey: true,
+            videoUploadedAt: true,
           },
         });
         if (
           !current ||
-          current.question.type !== "SHORT_ANSWER" ||
+          !["SHORT_ANSWER", "VIDEO_ANSWER"].includes(current.question.type) ||
           current.quizSession.status !== "COMPLETED" ||
           !current.submittedAt ||
           current.timedOut ||
-          typeof current.response !== "string" ||
-          !current.response.trim()
+          (current.question.type === "SHORT_ANSWER" &&
+            (typeof current.response !== "string" || !current.response.trim())) ||
+          (current.question.type === "VIDEO_ANSWER" &&
+            (!current.videoStorageKey ||
+              !current.videoUploadedAt ||
+              typeof current.response !== "object" ||
+              current.response === null ||
+              !("kind" in current.response) ||
+              current.response.kind !== "video"))
         ) {
-          throw new QuizActionError("This theory answer is no longer available to grade.");
+          throw new QuizActionError("This manual-review answer is no longer available to grade.");
         }
         if (parsed.data.score > current.question.points) {
           throw new QuizActionError("The awarded score cannot exceed the question's point value.");
@@ -1226,6 +1355,9 @@ export async function gradeShortAnswer(
             pointsAwarded: parsed.data.score,
             manualFeedback: parsed.data.feedback || null,
             gradedAt: now,
+            ...(current.question.type === "VIDEO_ANSWER"
+              ? { videoExpiresAt: addQuizMediaRetentionDays(now) }
+              : {}),
           },
         });
         const [attempts, questions, result] = await Promise.all([
@@ -1271,7 +1403,13 @@ export async function gradeShortAnswer(
         await transaction.auditLog.create({
           data: {
             actorId: actor.id,
-            action: current.gradedAt ? "QUIZ_THEORY_GRADE_UPDATED" : "QUIZ_THEORY_ANSWER_GRADED",
+            action: current.gradedAt
+              ? current.question.type === "VIDEO_ANSWER"
+                ? "QUIZ_VIDEO_GRADE_UPDATED"
+                : "QUIZ_THEORY_GRADE_UPDATED"
+              : current.question.type === "VIDEO_ANSWER"
+                ? "QUIZ_VIDEO_ANSWER_GRADED"
+                : "QUIZ_THEORY_ANSWER_GRADED",
             entityType: "QuizQuestionAttempt",
             entityId: current.id,
             metadata: {
@@ -1296,7 +1434,7 @@ export async function gradeShortAnswer(
             await createWorkspaceNotifications(transaction, [recipient], {
               type: "QUIZ",
               title: "Quiz result ready",
-              message: `Your theory answers for "${attempt.quizSession.quiz.title}" have been graded.`,
+              message: `Your written and video answers for "${attempt.quizSession.quiz.title}" have been graded.`,
               link: "/quizzes",
             });
           }
@@ -1307,7 +1445,105 @@ export async function gradeShortAnswer(
 
     revalidatePath("/quizzes");
     revalidatePath(`/quizzes/attempt/${parsed.data.quizSessionId}`);
-    return { success: "Theory answer graded." };
+    return { success: "Answer graded." };
+  } catch (error) {
+    return actionError(error);
+  }
+}
+
+const reviewProctoringSnapshotSchema = z.object({
+  snapshotId: uuidSchema,
+  outcome: z.enum(["NO_CONCERN", "NEEDS_FOLLOW_UP", "INCONCLUSIVE"]),
+  note: z.string().trim().max(1000),
+});
+
+export async function reviewProctoringSnapshot(
+  _previousState: QuizActionState,
+  formData: FormData,
+): Promise<QuizActionState> {
+  const parsed = reviewProctoringSnapshotSchema.safeParse({
+    snapshotId: readString(formData, "snapshotId"),
+    outcome: readString(formData, "outcome"),
+    note: readString(formData, "note"),
+  });
+  if (!parsed.success) {
+    return { error: validationMessage(parsed.error) || "Enter a valid review." };
+  }
+
+  try {
+    const user = await getCurrentUser();
+    if (!user) throw new QuizActionError("Your session has expired. Sign in again.");
+    const snapshot = await prisma.quizProctoringSnapshot.findUnique({
+      where: { id: parsed.data.snapshotId },
+      select: {
+        id: true,
+        quizSessionId: true,
+        expiresAt: true,
+        quizSession: {
+          select: {
+            status: true,
+            quiz: { select: { courseOfferingId: true } },
+          },
+        },
+      },
+    });
+    if (
+      !snapshot ||
+      snapshot.expiresAt <= new Date() ||
+      snapshot.quizSession.status === "IN_PROGRESS"
+    ) {
+      throw new QuizActionError("This proctoring snapshot is no longer available to review.");
+    }
+    if (
+      !(await canViewQuizResults(
+        user.id,
+        user.permissions,
+        snapshot.quizSession.quiz.courseOfferingId,
+      ))
+    ) {
+      throw new QuizActionError("You do not have permission to review this quiz attempt.");
+    }
+    const rateLimit = await checkRateLimit("quiz-proctoring-review", user.id, {
+      limit: 60,
+      windowSeconds: 10 * 60,
+    });
+    if (!rateLimit.allowed) {
+      throw new QuizActionError(rateLimitMessage(rateLimit.retryAfterSeconds));
+    }
+
+    const now = new Date();
+    await prisma.$transaction(async (transaction) => {
+      const updated = await transaction.quizProctoringSnapshot.updateMany({
+        where: {
+          id: snapshot.id,
+          expiresAt: { gt: now },
+          quizSession: { status: { not: "IN_PROGRESS" } },
+        },
+        data: {
+          reviewedAt: now,
+          reviewedById: user.id,
+          reviewOutcome: parsed.data.outcome,
+          reviewNote: parsed.data.note || null,
+        },
+      });
+      if (updated.count !== 1) {
+        throw new QuizActionError("This proctoring snapshot is no longer available to review.");
+      }
+      await transaction.auditLog.create({
+        data: {
+          actorId: user.id,
+          action: "QUIZ_PROCTORING_SNAPSHOT_REVIEWED",
+          entityType: "QuizProctoringSnapshot",
+          entityId: snapshot.id,
+          metadata: {
+            quizSessionId: snapshot.quizSessionId,
+            outcome: parsed.data.outcome,
+          },
+        },
+      });
+    });
+    revalidatePath("/quizzes");
+    return { success: "Human review recorded." };
   } catch (error) {
     return actionError(error);
   }

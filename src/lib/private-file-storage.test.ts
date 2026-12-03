@@ -4,7 +4,9 @@ import test from "node:test";
 import * as yazl from "yazl";
 import {
   MAX_DOCUMENT_BYTES,
+  createPrivateUploadUrl,
   downloadPrivateDocument,
+  inspectPrivateDocument,
   validateDocumentFile,
 } from "./private-file-storage";
 
@@ -522,6 +524,91 @@ test("streams private downloads through the app without creating a shareable sig
     assert.equal(response.headers.get("content-type"), "application/pdf");
     assert.equal(response.headers.get("x-content-type-options"), "nosniff");
     assert.equal(await response.text(), "private assignment content");
+  } finally {
+    globalThis.fetch = originalFetch;
+    restoreEnvironment("SUPABASE_URL", previous.url);
+    restoreEnvironment("SUPABASE_SECRET_KEY", previous.key);
+    restoreEnvironment("SUPABASE_STORAGE_BUCKET", previous.bucket);
+  }
+});
+
+test("creates a signed upload URL only for a valid private quiz-video path", async () => {
+  const previous = {
+    url: process.env.SUPABASE_URL,
+    key: process.env.SUPABASE_SECRET_KEY,
+    bucket: process.env.SUPABASE_STORAGE_BUCKET,
+  };
+  const originalFetch = globalThis.fetch;
+  let requestUrl = "";
+  let requestInit: RequestInit | undefined;
+  process.env.SUPABASE_URL = "https://storage.example.test";
+  process.env.SUPABASE_SECRET_KEY = "test-service-key";
+  process.env.SUPABASE_STORAGE_BUCKET = "private-test-bucket";
+  globalThis.fetch = async (input, init) => {
+    requestUrl = String(input);
+    requestInit = init;
+    const requestPath = new URL(requestUrl).pathname.replace("/storage/v1", "");
+    return Response.json({
+      url: `${requestPath}?token=short-lived`,
+    });
+  };
+
+  try {
+    const result = await createPrivateUploadUrl(
+      "quiz-videos/00000000-0000-4000-8000-000000000001/00000000-0000-4000-8000-000000000002",
+      "answer.webm",
+    );
+    assert.match(requestUrl, /\/storage\/v1\/object\/upload\/sign\/private-test-bucket\/quiz-videos\//);
+    assert.equal(requestInit?.method, "POST");
+    const parsedUrl = new URL(result.signedUrl);
+    assert.equal(parsedUrl.origin, "https://storage.example.test");
+    assert.ok(parsedUrl.pathname.endsWith(`/private-test-bucket/${result.key}`));
+    assert.equal(parsedUrl.searchParams.get("token"), "short-lived");
+    assert.equal(result.key.split("/").length, 5);
+    await assert.rejects(
+      createPrivateUploadUrl("quiz-videos/not-a-session/not-an-attempt", "answer.webm"),
+      /Invalid private document storage folder/,
+    );
+  } finally {
+    globalThis.fetch = originalFetch;
+    restoreEnvironment("SUPABASE_URL", previous.url);
+    restoreEnvironment("SUPABASE_SECRET_KEY", previous.key);
+    restoreEnvironment("SUPABASE_STORAGE_BUCKET", previous.bucket);
+  }
+});
+
+test("inspects private video metadata and reads only the file header", async () => {
+  const previous = {
+    url: process.env.SUPABASE_URL,
+    key: process.env.SUPABASE_SECRET_KEY,
+    bucket: process.env.SUPABASE_STORAGE_BUCKET,
+  };
+  const originalFetch = globalThis.fetch;
+  const requestMethods: string[] = [];
+  process.env.SUPABASE_URL = "https://storage.example.test";
+  process.env.SUPABASE_SECRET_KEY = "test-service-key";
+  process.env.SUPABASE_STORAGE_BUCKET = "private-test-bucket";
+  globalThis.fetch = async (_input, init) => {
+    requestMethods.push(init?.method ?? "GET");
+    if (init?.method === "HEAD") {
+      return new Response(null, {
+        status: 200,
+        headers: { "Content-Length": "256", "Content-Type": "video/webm" },
+      });
+    }
+    return new Response(Uint8Array.from([0x1a, 0x45, 0xdf, 0xa3]), {
+      status: 206,
+    });
+  };
+
+  try {
+    const metadata = await inspectPrivateDocument(
+      "quiz-videos/00000000-0000-4000-8000-000000000001/00000000-0000-4000-8000-000000000002/00000000-0000-4000-8000-000000000003/answer.webm",
+    );
+    assert.equal(metadata?.fileSize, 256);
+    assert.equal(metadata?.contentType, "video/webm");
+    assert.deepEqual(metadata?.header, Uint8Array.from([0x1a, 0x45, 0xdf, 0xa3]));
+    assert.deepEqual(requestMethods, ["HEAD", "GET"]);
   } finally {
     globalThis.fetch = originalFetch;
     restoreEnvironment("SUPABASE_URL", previous.url);

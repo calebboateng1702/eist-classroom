@@ -1,6 +1,6 @@
 "use client";
 
-import { useActionState, useEffect, useRef, useState } from "react";
+import { useActionState, useCallback, useEffect, useRef, useState } from "react";
 import { useRouter } from "next/navigation";
 import { FileUp, LoaderCircle, Sparkles } from "lucide-react";
 import {
@@ -8,6 +8,7 @@ import {
   generateQuizQuestions,
   gradeShortAnswer,
   publishQuiz,
+  reviewProctoringSnapshot,
   startQuiz,
   submitQuizAnswer,
   type QuizActionState,
@@ -17,6 +18,8 @@ import {
   parseQuizQuestionsFromText,
   type ImportedQuizQuestion,
 } from "@/lib/quiz-pdf-import";
+import { MAX_VIDEO_ANSWER_SECONDS } from "@/lib/quiz-media-constants";
+import { VideoAnswerRecorder } from "@/app/quizzes/video-answer-recorder";
 
 const fieldClassName =
   "mt-1.5 w-full rounded-lg border border-slate-300 bg-white px-3 py-2.5 text-sm text-slate-900 outline-none focus:border-blue-700 focus:ring-2 focus:ring-blue-100";
@@ -38,7 +41,12 @@ type MaterialOption = {
 type DraftOption = { text: string; isCorrect: boolean };
 type DraftQuestion = {
   prompt: string;
-  type: "MULTIPLE_CHOICE" | "TRUE_FALSE" | "MULTIPLE_SELECT" | "SHORT_ANSWER";
+  type:
+    | "MULTIPLE_CHOICE"
+    | "TRUE_FALSE"
+    | "MULTIPLE_SELECT"
+    | "SHORT_ANSWER"
+    | "VIDEO_ANSWER";
   points: number;
   timeLimitSeconds: number;
   answerGuide: string;
@@ -387,8 +395,8 @@ export function CreateQuizForm({
         <h2 className="font-semibold">Create a sequential quiz</h2>
         <p className="mt-1 text-sm leading-5 text-slate-500">
           Students see one timed question at a time. Choice answers are scored
-          automatically; theory answers are graded by a lecturer. Correct
-          options and marking guides are never sent during an attempt.
+          automatically; written and video answers are graded by a lecturer.
+          Correct options and marking guides are never sent during an attempt.
         </p>
       </div>
       {offerings.length ? (
@@ -565,7 +573,22 @@ export function CreateQuizForm({
               />
               Publish immediately
             </label>
+            <label className="flex items-center gap-2 text-sm text-slate-700">
+              <input
+                type="checkbox"
+                name="webcamProctoringEnabled"
+                className="accent-[#006b3f]"
+              />
+              Offer optional webcam snapshots
+            </label>
           </div>
+          <p className="text-xs leading-5 text-slate-500">
+            When enabled, students choose whether to consent. If they do, still
+            images are sent to Google Gemini every 15 seconds and retained for
+            30 days after the attempt is completed. Only authorized course
+            staff can review them; flags are advisory and never affect grades
+            automatically.
+          </p>
 
           <QuizPdfImport onImport={addImportedQuestions} />
 
@@ -619,7 +642,7 @@ export function CreateQuizForm({
                             ...current,
                             type,
                             options:
-                              type === "SHORT_ANSWER"
+                              type === "SHORT_ANSWER" || type === "VIDEO_ANSWER"
                                 ? []
                                 : type === "TRUE_FALSE"
                                 ? [
@@ -629,6 +652,10 @@ export function CreateQuizForm({
                                 : current.options.length
                                   ? current.options
                                   : [{ text: "", isCorrect: false }, { text: "", isCorrect: false }],
+                            timeLimitSeconds:
+                              type === "VIDEO_ANSWER"
+                                ? Math.min(current.timeLimitSeconds, MAX_VIDEO_ANSWER_SECONDS)
+                                : current.timeLimitSeconds,
                           }));
                         }}
                         className={fieldClassName}
@@ -637,6 +664,7 @@ export function CreateQuizForm({
                         <option value="MULTIPLE_SELECT">Select all that apply</option>
                         <option value="TRUE_FALSE">True / false</option>
                         <option value="SHORT_ANSWER">Theory / short answer</option>
+                        <option value="VIDEO_ANSWER">Recorded video answer</option>
                       </select>
                     </label>
                     <label className="block text-sm font-medium text-slate-700">
@@ -657,11 +685,17 @@ export function CreateQuizForm({
                       />
                     </label>
                     <label className="block text-sm font-medium text-slate-700">
-                      Time limit (seconds)
+                      {question.type === "VIDEO_ANSWER"
+                        ? "Recording limit (seconds)"
+                        : "Time limit (seconds)"}
                       <input
                         type="number"
                         min="15"
-                        max="900"
+                        max={
+                          question.type === "VIDEO_ANSWER"
+                            ? MAX_VIDEO_ANSWER_SECONDS
+                            : 900
+                        }
                         step="1"
                         value={question.timeLimitSeconds}
                         onChange={(event) =>
@@ -675,9 +709,12 @@ export function CreateQuizForm({
                     </label>
                   </div>
 
-                  {question.type === "SHORT_ANSWER" ? (
+                  {question.type === "SHORT_ANSWER" ||
+                  question.type === "VIDEO_ANSWER" ? (
                     <label className="block text-sm font-medium text-slate-700">
-                      Suggested answer or marking guide
+                      {question.type === "VIDEO_ANSWER"
+                        ? "Video marking guide"
+                        : "Suggested answer or marking guide"}
                       <textarea
                         required
                         maxLength={8000}
@@ -870,6 +907,7 @@ export function GradeShortAnswerForm({
   currentScore,
   currentFeedback,
   isGraded,
+  answerType = "written",
 }: {
   quizSessionId: string;
   questionId: string;
@@ -880,10 +918,11 @@ export function GradeShortAnswerForm({
   currentScore: number;
   currentFeedback: string;
   isGraded: boolean;
+  answerType?: "written" | "video";
 }) {
   const [state, formAction, isPending] = useActionState(gradeShortAnswer, {});
   const router = useRouter();
-  const formId = `grade-theory-${questionId}`;
+  const formId = `grade-answer-${questionId}`;
 
   useEffect(() => {
     if (!state.success) return;
@@ -895,7 +934,8 @@ export function GradeShortAnswerForm({
       <div className="flex flex-wrap items-start justify-between gap-2">
         <div>
           <h4 className="text-sm font-semibold text-slate-900">
-            Theory answer · {points} point{points === 1 ? "" : "s"}
+            {answerType === "video" ? "Video answer" : "Written answer"} ·{" "}
+            {points} point{points === 1 ? "" : "s"}
           </h4>
           <p className="mt-1 text-sm font-medium text-slate-700">{prompt}</p>
         </div>
@@ -910,7 +950,7 @@ export function GradeShortAnswerForm({
       </blockquote>
       {answerGuide ? (
         <details className="mt-3 rounded-lg bg-white px-3 py-2 text-sm text-slate-700">
-          <summary className="cursor-pointer font-medium">Suggested answer / marking guide</summary>
+          <summary className="cursor-pointer font-medium">Marking guide</summary>
           <p className="mt-2 whitespace-pre-wrap leading-6">{answerGuide}</p>
         </details>
       ) : null}
@@ -955,7 +995,67 @@ export function GradeShortAnswerForm({
   );
 }
 
-export function StartQuizButton({ quizId }: { quizId: string }) {
+export function ProctoringSnapshotReviewForm({
+  snapshotId,
+  outcome,
+  note,
+}: {
+  snapshotId: string;
+  outcome: "NO_CONCERN" | "NEEDS_FOLLOW_UP" | "INCONCLUSIVE" | null;
+  note: string;
+}) {
+  const [state, formAction, isPending] = useActionState(reviewProctoringSnapshot, {});
+
+  return (
+    <div className="mt-3 rounded-lg border border-slate-200 bg-white p-3">
+      <form action={formAction} className="space-y-3">
+        <input type="hidden" name="snapshotId" value={snapshotId} />
+        <label className="block text-sm font-medium text-slate-700">
+          Human review outcome
+          <select
+            name="outcome"
+            defaultValue={outcome ?? "INCONCLUSIVE"}
+            className={fieldClassName}
+          >
+            <option value="NO_CONCERN">No concern after review</option>
+            <option value="NEEDS_FOLLOW_UP">Needs follow-up</option>
+            <option value="INCONCLUSIVE">Inconclusive</option>
+          </select>
+        </label>
+        <label className="block text-sm font-medium text-slate-700">
+          Review note (optional)
+          <textarea
+            name="note"
+            maxLength={1000}
+            rows={2}
+            defaultValue={note}
+            className={fieldClassName}
+          />
+        </label>
+        <button
+          type="submit"
+          disabled={isPending}
+          className="rounded-lg bg-slate-800 px-3 py-2 text-sm font-semibold text-white hover:bg-slate-900 disabled:opacity-60"
+        >
+          {isPending ? "Saving review…" : "Save human review"}
+        </button>
+      </form>
+      <div className="mt-2">
+        <ActionMessage state={state} />
+      </div>
+    </div>
+  );
+}
+
+export function StartQuizButton({
+  quizId,
+  webcamProctoringEnabled = false,
+  defaultWebcamConsent = false,
+}: {
+  quizId: string;
+  webcamProctoringEnabled?: boolean;
+  defaultWebcamConsent?: boolean;
+}) {
   const [state, formAction, isPending] = useActionState(startQuiz, {});
   const router = useRouter();
   const navigatedSession = useRef<string | null>(null);
@@ -971,6 +1071,31 @@ export function StartQuizButton({ quizId }: { quizId: string }) {
     <div className="mt-4">
       <form action={formAction}>
         <input type="hidden" name="quizId" value={quizId} />
+        {webcamProctoringEnabled ? (
+          <div className="mb-4 rounded-lg border border-amber-200 bg-amber-50 p-4 text-slate-800">
+            <p className="text-sm font-semibold">Optional webcam snapshots</p>
+            <p className="mt-1 text-xs leading-5">
+              If you consent, this quiz captures still images every 15 seconds
+              and sends them to Google Gemini to look for visible review
+              signals. No face recognition, audio, or continuous video is used.
+              Only authorized course staff can review the images; they are
+              retained for 30 days after quiz completion. Flags are not proof
+              and never affect your grade automatically. You may continue
+              without camera access, and declining or having a camera failure
+              will not affect your score. Video-answer questions are recorded
+              separately only when you choose to start recording.
+            </p>
+            <label className="mt-3 flex items-start gap-2 text-sm font-medium">
+              <input
+                type="checkbox"
+                name="webcamConsent"
+                defaultChecked={defaultWebcamConsent}
+                className="mt-0.5 accent-[#006b3f]"
+              />
+              I consent to the optional webcam snapshots described above.
+            </label>
+          </div>
+        ) : null}
         <button
           type="submit"
           disabled={isPending}
@@ -1007,8 +1132,12 @@ export function QuizAnswerForm({
   const router = useRouter();
   const [selectedIds, setSelectedIds] = useState<string[]>([]);
   const [answerText, setAnswerText] = useState("");
+  const [videoReady, setVideoReady] = useState(false);
   const formRef = useRef<HTMLFormElement>(null);
   const expirySubmitted = useRef(false);
+  const onVideoReadyChange = useCallback((ready: boolean) => {
+    setVideoReady(ready);
+  }, []);
 
   const [remainingSeconds, setRemainingSeconds] = useState(durationSeconds);
 
@@ -1057,7 +1186,11 @@ export function QuizAnswerForm({
       <input type="hidden" name="answerText" value={answerText} />
       <div className="flex items-center justify-between gap-4">
         <p className="text-sm font-medium text-white/75">
-          {question.type === "SHORT_ANSWER" ? "Write your answer" : "Choose your answer"}
+          {question.type === "SHORT_ANSWER"
+            ? "Write your answer"
+            : question.type === "VIDEO_ANSWER"
+              ? "Record your answer"
+              : "Choose your answer"}
         </p>
         <p
           aria-live="off"
@@ -1087,76 +1220,85 @@ export function QuizAnswerForm({
           }}
         />
       </div>
-      <fieldset
-        disabled={isPending || Boolean(state.success)}
-        className={question.type === "SHORT_ANSWER" ? "space-y-3" : "grid gap-3 sm:grid-cols-2"}
-      >
-        <legend className="sr-only">
-          {question.type === "SHORT_ANSWER" ? "Write your answer" : "Answer options"}
-        </legend>
-        {question.type === "SHORT_ANSWER" ? (
-          <>
-            <label htmlFor={`theory-answer-${questionIndex}`} className="block text-sm font-medium text-white/85">
-              Write your answer. Your lecturer will review and grade it.
-            </label>
-            <textarea
-              id={`theory-answer-${questionIndex}`}
-              value={answerText}
-              onChange={(event) => setAnswerText(event.target.value)}
-              maxLength={5000}
-              rows={6}
-              aria-required="true"
-              placeholder="Enter your answer..."
-              className="w-full rounded-xl border border-slate-200 bg-white px-4 py-3 text-sm text-slate-900 outline-none focus:ring-4 focus:ring-white/40"
-            />
-          </>
-        ) : question.options.map((option, index) => {
-            const colors = [
-              "from-rose-500 to-rose-600 hover:from-rose-400 hover:to-rose-500",
-              "from-[#006b3f] to-[#004b2b] hover:from-[#005531] hover:to-[#00381f]",
-              "from-amber-400 to-orange-500 hover:from-amber-300 hover:to-orange-400",
-              "from-emerald-500 to-green-600 hover:from-emerald-400 hover:to-green-500",
-            ];
-            const selected = selectedIds.includes(option.id);
-            return (
-              <label
-                key={option.id}
-                className={`group relative flex min-h-24 cursor-pointer items-center gap-4 overflow-hidden rounded-2xl bg-gradient-to-br p-5 text-left text-white shadow-lg transition duration-200 hover:-translate-y-0.5 hover:shadow-xl focus-within:ring-4 focus-within:ring-white/60 ${
-                  colors[index % colors.length]
-                } ${selected ? "ring-4 ring-white ring-offset-2 ring-offset-[#00381f]" : ""} ${
-                  state.success ? "cursor-default opacity-70" : ""
-                }`}
-              >
-                <input
-                  type={question.type === "MULTIPLE_SELECT" ? "checkbox" : "radio"}
-                  name={`answer-${questionIndex}`}
-                  checked={selectedIds.includes(option.id)}
-                  onChange={(event) => {
-                    if (question.type === "MULTIPLE_SELECT") {
-                      setSelectedIds((ids) =>
-                        event.target.checked
-                          ? [...ids, option.id]
-                          : ids.filter((id) => id !== option.id),
-                      );
-                    } else {
-                      setSelectedIds([option.id]);
-                    }
-                  }}
-                  className="sr-only"
-                />
-                <span
-                  aria-hidden="true"
-                  className="flex size-10 shrink-0 items-center justify-center rounded-xl bg-black/15 text-sm font-black"
-                >
-                  {String.fromCharCode(65 + index)}
-                </span>
-                <span className="text-base font-bold leading-6 sm:text-lg">
-                  {option.text}
-                </span>
+      {question.type === "VIDEO_ANSWER" ? (
+        <VideoAnswerRecorder
+          sessionId={sessionId}
+          questionIndex={questionIndex}
+          maxDurationSeconds={durationSeconds}
+          onReadyChange={onVideoReadyChange}
+        />
+      ) : (
+        <fieldset
+          disabled={isPending || Boolean(state.success)}
+          className={question.type === "SHORT_ANSWER" ? "space-y-3" : "grid gap-3 sm:grid-cols-2"}
+        >
+          <legend className="sr-only">
+            {question.type === "SHORT_ANSWER" ? "Write your answer" : "Answer options"}
+          </legend>
+          {question.type === "SHORT_ANSWER" ? (
+            <>
+              <label htmlFor={`theory-answer-${questionIndex}`} className="block text-sm font-medium text-white/85">
+                Write your answer. Your lecturer will review and grade it.
               </label>
-            );
-          })}
-      </fieldset>
+              <textarea
+                id={`theory-answer-${questionIndex}`}
+                value={answerText}
+                onChange={(event) => setAnswerText(event.target.value)}
+                maxLength={5000}
+                rows={6}
+                aria-required="true"
+                placeholder="Enter your answer..."
+                className="w-full rounded-xl border border-slate-200 bg-white px-4 py-3 text-sm text-slate-900 outline-none focus:ring-4 focus:ring-white/40"
+              />
+            </>
+          ) : question.options.map((option, index) => {
+              const colors = [
+                "from-rose-500 to-rose-600 hover:from-rose-400 hover:to-rose-500",
+                "from-[#006b3f] to-[#004b2b] hover:from-[#005531] hover:to-[#00381f]",
+                "from-amber-400 to-orange-500 hover:from-amber-300 hover:to-orange-400",
+                "from-emerald-500 to-green-600 hover:from-emerald-400 hover:to-green-500",
+              ];
+              const selected = selectedIds.includes(option.id);
+              return (
+                <label
+                  key={option.id}
+                  className={`group relative flex min-h-24 cursor-pointer items-center gap-4 overflow-hidden rounded-2xl bg-gradient-to-br p-5 text-left text-white shadow-lg transition duration-200 hover:-translate-y-0.5 hover:shadow-xl focus-within:ring-4 focus-within:ring-white/60 ${
+                    colors[index % colors.length]
+                  } ${selected ? "ring-4 ring-white ring-offset-2 ring-offset-[#00381f]" : ""} ${
+                    state.success ? "cursor-default opacity-70" : ""
+                  }`}
+                >
+                  <input
+                    type={question.type === "MULTIPLE_SELECT" ? "checkbox" : "radio"}
+                    name={`answer-${questionIndex}`}
+                    checked={selectedIds.includes(option.id)}
+                    onChange={(event) => {
+                      if (question.type === "MULTIPLE_SELECT") {
+                        setSelectedIds((ids) =>
+                          event.target.checked
+                            ? [...ids, option.id]
+                            : ids.filter((id) => id !== option.id),
+                        );
+                      } else {
+                        setSelectedIds([option.id]);
+                      }
+                    }}
+                    className="sr-only"
+                  />
+                  <span
+                    aria-hidden="true"
+                    className="flex size-10 shrink-0 items-center justify-center rounded-xl bg-black/15 text-sm font-black"
+                  >
+                    {String.fromCharCode(65 + index)}
+                  </span>
+                  <span className="text-base font-bold leading-6 sm:text-lg">
+                    {option.text}
+                  </span>
+                </label>
+              );
+            })}
+        </fieldset>
+      )}
       {state.success ? (
         <div
           role="status"
@@ -1183,10 +1325,20 @@ export function QuizAnswerForm({
           <ActionMessage state={state} />
           <button
             type="submit"
-            disabled={isPending || remainingSeconds === 0}
+            disabled={
+              isPending ||
+              remainingSeconds === 0 ||
+              (question.type === "VIDEO_ANSWER" && !videoReady)
+            }
             className="w-full rounded-xl bg-white px-5 py-4 text-base font-extrabold text-[#142044] shadow-lg transition hover:bg-blue-50 disabled:cursor-not-allowed disabled:opacity-60 sm:w-auto sm:min-w-48"
           >
-            {isPending ? "Submitting..." : question.type === "SHORT_ANSWER" ? "Submit answer" : "Lock in answer"}
+            {isPending
+              ? "Submitting..."
+              : question.type === "SHORT_ANSWER"
+                ? "Submit answer"
+                : question.type === "VIDEO_ANSWER"
+                  ? "Submit video answer"
+                  : "Lock in answer"}
           </button>
         </>
       )}

@@ -9,12 +9,19 @@ import {
   isQuizDeadlineExpired,
 } from "@/lib/quiz-deadline";
 import { z } from "zod";
+import { addQuizMediaRetentionDays } from "@/lib/quiz-proctoring";
 
 const uuidSchema = z.string().uuid();
 const questionSchema = z.object({
   id: uuidSchema,
   prompt: z.string(),
-  type: z.enum(["MULTIPLE_CHOICE", "TRUE_FALSE", "MULTIPLE_SELECT", "SHORT_ANSWER"]),
+  type: z.enum([
+    "MULTIPLE_CHOICE",
+    "TRUE_FALSE",
+    "MULTIPLE_SELECT",
+    "SHORT_ANSWER",
+    "VIDEO_ANSWER",
+  ]),
   points: z.number(),
   timeLimitSeconds: z.number(),
   options: z.array(
@@ -80,7 +87,13 @@ export async function recordQuizQuestionAnswer(
         questionId: question.id,
       },
     },
-    select: { id: true, deadlineAt: true, submittedAt: true },
+    select: {
+      id: true,
+      deadlineAt: true,
+      submittedAt: true,
+      videoStorageKey: true,
+      videoUploadedAt: true,
+    },
   });
   if (!attempt || attempt.submittedAt) {
     throw new QuizProgressError("This question has already been submitted.");
@@ -98,33 +111,50 @@ export async function recordQuizQuestionAnswer(
     .map(({ id }) => id)
     .sort();
   const answerText = timedOut ? "" : (input.answerText ?? "").trim();
+  const isManualResponse =
+    question.type === "SHORT_ANSWER" || question.type === "VIDEO_ANSWER";
   if (question.type === "SHORT_ANSWER" && !timedOut && !answerText) {
     throw new QuizProgressError("Write an answer before submitting.");
   }
-  if (question.type === "SHORT_ANSWER" && selected.length) {
-    throw new QuizProgressError("Theory answers must be submitted as text.");
+  if (
+    question.type === "VIDEO_ANSWER" &&
+    !timedOut &&
+    (!attempt.videoStorageKey || !attempt.videoUploadedAt)
+  ) {
+    throw new QuizProgressError("Record and upload your video answer before submitting.");
   }
-  if (question.type !== "SHORT_ANSWER" && answerText) {
+  if (isManualResponse && selected.length) {
+    throw new QuizProgressError("Written and video answers cannot include answer options.");
+  }
+  if (question.type === "VIDEO_ANSWER" && answerText) {
+    throw new QuizProgressError("Video answers must be recorded using the video recorder.");
+  }
+  if (!isManualResponse && answerText) {
     throw new QuizProgressError("This question requires selecting an answer option.");
   }
   const responseIds = timedOut ? [] : selected.sort();
-  const isCorrect = question.type === "SHORT_ANSWER"
+  const isCorrect = isManualResponse
     ? null
     : responseIds.length > 0 &&
       responseIds.length === correctIds.length &&
       responseIds.every((id, index) => id === correctIds[index]);
   const pointsAwarded =
-    question.type === "SHORT_ANSWER" ? 0 : isCorrect ? question.points : 0;
+    isManualResponse ? 0 : isCorrect ? question.points : 0;
 
   const updatedAttempt = await transaction.quizQuestionAttempt.updateMany({
     where: { id: attempt.id, submittedAt: null },
     data: {
       submittedAt: input.now,
-      response: question.type === "SHORT_ANSWER"
-        ? timedOut
-          ? Prisma.DbNull
-          : answerText
-        : responseIds,
+      response: timedOut
+        ? Prisma.DbNull
+        : question.type === "SHORT_ANSWER"
+          ? answerText
+          : question.type === "VIDEO_ANSWER"
+            ? { kind: "video" }
+            : responseIds,
+      ...(question.type === "VIDEO_ANSWER" && !timedOut
+        ? { videoExpiresAt: addQuizMediaRetentionDays(input.now, 31) }
+        : {}),
       pointsAwarded,
       isCorrect,
       timedOut,
@@ -161,6 +191,20 @@ export async function recordQuizQuestionAnswer(
   });
 
   if (isComplete) {
+    await transaction.quizProctoringSnapshot.updateMany({
+      where: { quizSessionId: session.id },
+      data: { expiresAt: addQuizMediaRetentionDays(input.now) },
+    });
+    await transaction.quizQuestionAttempt.updateMany({
+      where: {
+        quizSessionId: session.id,
+        question: { type: "VIDEO_ANSWER" },
+        submittedAt: { not: null },
+        timedOut: false,
+        videoStorageKey: { not: null },
+      },
+      data: { videoExpiresAt: null },
+    });
     const attempts = await transaction.quizQuestionAttempt.findMany({
       where: { quizSessionId: session.id },
       select: {

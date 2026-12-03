@@ -1,0 +1,8 @@
+{
+  "crons": [
+    {
+      "path": "/api/cron/quiz-media-retention",
+      "schedule": "0 3 * * *"
+    }
+  ]
+}

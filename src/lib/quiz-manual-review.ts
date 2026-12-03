@@ -8,13 +8,17 @@ export type QuizReviewAttempt = {
 export function hasQuizResponse(response: unknown) {
   return (
     (Array.isArray(response) && response.length > 0) ||
-    (typeof response === "string" && Boolean(response.trim()))
+    (typeof response === "string" && Boolean(response.trim())) ||
+    (typeof response === "object" &&
+      response !== null &&
+      "kind" in response &&
+      response.kind === "video")
   );
 }
 
 export function isPendingManualReview(attempt: QuizReviewAttempt) {
   return (
-    attempt.questionType === "SHORT_ANSWER" &&
+    ["SHORT_ANSWER", "VIDEO_ANSWER"].includes(attempt.questionType) &&
     hasQuizResponse(attempt.response) &&
     !attempt.timedOut &&
     !attempt.gradedAt

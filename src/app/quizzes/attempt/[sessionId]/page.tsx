@@ -2,6 +2,7 @@ import Link from "next/link";
 import { redirect } from "next/navigation";
 import { Suspense } from "react";
 import { QuizAnswerForm } from "@/app/quizzes/forms";
+import { ProctoringCapture } from "@/app/quizzes/proctoring-capture";
 import { getCurrentUser } from "@/lib/current-user";
 import { prisma } from "@/lib/prisma";
 import { expireOverdueQuizQuestions } from "@/lib/quiz-attempt-progress";
@@ -11,7 +12,13 @@ const uuidSchema = z.string().uuid();
 const questionSnapshotSchema = z.object({
   id: uuidSchema,
   prompt: z.string(),
-  type: z.enum(["MULTIPLE_CHOICE", "TRUE_FALSE", "MULTIPLE_SELECT", "SHORT_ANSWER"]),
+  type: z.enum([
+    "MULTIPLE_CHOICE",
+    "TRUE_FALSE",
+    "MULTIPLE_SELECT",
+    "SHORT_ANSWER",
+    "VIDEO_ANSWER",
+  ]),
   points: z.number(),
   timeLimitSeconds: z.number(),
   options: z.array(
@@ -74,10 +81,12 @@ async function QuizAttemptContent({
       questionOrder: true,
       questionSnapshot: true,
       completedAt: true,
+      webcamConsentGiven: true,
       quiz: {
         select: {
           title: true,
           showFinalScore: true,
+          webcamProctoringEnabled: true,
           courseOffering: {
             select: {
               course: { select: { code: true, title: true } },
@@ -98,12 +107,12 @@ async function QuizAttemptContent({
         },
       },
       questionAttempts: {
-        where: { question: { type: "SHORT_ANSWER" } },
+        where: { question: { type: { in: ["SHORT_ANSWER", "VIDEO_ANSWER"] } } },
         select: {
           pointsAwarded: true,
           manualFeedback: true,
           gradedAt: true,
-          question: { select: { prompt: true, points: true } },
+          question: { select: { prompt: true, points: true, type: true } },
         },
       },
     },
@@ -128,7 +137,7 @@ async function QuizAttemptContent({
           </div>
           {session.quiz.showFinalScore && session.result?.manualReviewCount ? (
             <p className="px-6 py-7 text-center text-sm leading-6 text-amber-900 sm:px-10">
-              Your quiz is complete. Your theory answers are awaiting lecturer review, and your
+              Your quiz is complete. Your written and video answers are awaiting lecturer review, and your
               score will be available after all answers are graded.
             </p>
           ) : session.quiz.showFinalScore && session.result ? (
@@ -165,7 +174,10 @@ async function QuizAttemptContent({
                 .filter((attempt) => attempt.gradedAt)
                 .map((attempt, index) => (
                   <article key={`${attempt.question.prompt}-${index}`} className="rounded-xl border border-slate-200 bg-slate-50 p-4 text-left">
-                    <p className="text-sm font-semibold text-slate-900">{attempt.question.prompt}</p>
+                    <p className="text-sm font-semibold text-slate-900">
+                      {attempt.question.type === "VIDEO_ANSWER" ? "Video answer · " : ""}
+                      {attempt.question.prompt}
+                    </p>
                     <p className="mt-1 text-sm text-slate-600">
                       Score: {attempt.pointsAwarded}/{attempt.question.points}
                     </p>
@@ -226,6 +238,13 @@ async function QuizAttemptContent({
     <main className="min-h-screen bg-[#00381f] px-4 py-5 text-white sm:px-8 sm:py-8">
       <Header />
       <section className="mx-auto mt-8 max-w-4xl">
+        <ProctoringCapture
+          sessionId={session.id}
+          enabled={
+            session.quiz.webcamProctoringEnabled &&
+            session.webcamConsentGiven
+          }
+        />
         <div className="mb-6 flex flex-wrap items-end justify-between gap-3">
           <div>
             <p className="text-xs font-bold uppercase tracking-[0.16em] text-[#f2d879]">
