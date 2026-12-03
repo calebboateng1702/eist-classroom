@@ -188,8 +188,10 @@ async function main() {
         })),
       });
     }
+  }, {
+    maxWait: 10000,
+    timeout: 30000,
   });
-
   console.log("Role and permission seeding completed successfully.");
 }
 
