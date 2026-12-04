@@ -15,7 +15,7 @@ const globalForPrisma = globalThis as typeof globalThis & {
 function createPrismaClient() {
   const adapter = new PrismaPg({
     connectionString,
-    max: 5,
+    max: 1,
     idleTimeoutMillis: 10_000,
     connectionTimeoutMillis: 15_000,
   });

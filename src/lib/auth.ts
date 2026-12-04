@@ -119,6 +119,12 @@ export const auth = betterAuth({
           if (!user || user.status !== "ACTIVE") {
             return false;
           }
+
+          await prisma.session.deleteMany({
+            where: {
+              userId: session.userId,
+            },
+          });
         },
       },
     },

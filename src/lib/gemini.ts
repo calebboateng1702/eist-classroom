@@ -33,6 +33,23 @@ function getGeminiModel() {
   return model;
 }
 
+async function fetchGeminiWithRetry(url: string, init: RequestInit) {
+  const request = () =>
+    fetch(url, {
+      ...init,
+      cache: "no-store",
+      signal: AbortSignal.timeout(25_000),
+    });
+
+  const response = await request();
+  if (response.status !== 503) {
+    return response;
+  }
+
+  await new Promise((resolve) => setTimeout(resolve, 500 + Math.random() * 500));
+  return request();
+}
+
 export async function generateGeminiText({
   systemInstruction,
   prompt,
@@ -53,7 +70,7 @@ export async function generateGeminiText({
 
   let response: Response;
   try {
-    response = await fetch(
+    response = await fetchGeminiWithRetry(
       `https://generativelanguage.googleapis.com/v1beta/models/${model}:generateContent`,
       {
         method: "POST",
@@ -70,8 +87,6 @@ export async function generateGeminiText({
             ...(responseMimeType ? { responseMimeType } : {}),
           },
         }),
-        cache: "no-store",
-        signal: AbortSignal.timeout(25_000),
       },
     );
   } catch (error) {
@@ -89,6 +104,11 @@ export async function generateGeminiText({
     if (response.status === 429) {
       throw new GeminiServiceError(
         "The AI service is busy. Please wait a moment and try again.",
+      );
+    }
+    if (response.status === 503) {
+      throw new GeminiServiceError(
+        "The AI service is temporarily unavailable. Please wait a moment and try again.",
       );
     }
     throw new GeminiServiceError(
@@ -142,7 +162,7 @@ export async function generateGeminiImageAnalysis({
 
   let response: Response;
   try {
-    response = await fetch(
+    response = await fetchGeminiWithRetry(
       `https://generativelanguage.googleapis.com/v1beta/models/${getGeminiModel()}:generateContent`,
       {
         method: "POST",
@@ -169,8 +189,6 @@ export async function generateGeminiImageAnalysis({
             responseMimeType: "application/json",
           },
         }),
-        cache: "no-store",
-        signal: AbortSignal.timeout(25_000),
       },
     );
   } catch (error) {
@@ -183,6 +201,11 @@ export async function generateGeminiImageAnalysis({
 
   if (!response.ok) {
     console.error("Gemini image analysis was rejected with status:", response.status);
+    if (response.status === 503) {
+      throw new GeminiServiceError(
+        "The AI service is temporarily unavailable. Please try the image analysis again later.",
+      );
+    }
     throw new GeminiServiceError(
       response.status === 429
         ? "The AI service is busy. Please wait a moment and try again."
