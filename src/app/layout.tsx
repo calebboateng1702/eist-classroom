@@ -2,6 +2,7 @@ import type { Metadata } from "next";
 import { connection } from "next/server";
 import type { ReactNode } from "react";
 import "./globals.css";
+import { SessionTimeout } from "@/app/session-timeout";
 
 export const metadata: Metadata = {
   title: {
@@ -19,7 +20,10 @@ export default async function RootLayout({ children }: { children: ReactNode }) 
 
   return (
     <html lang="en" className="h-full antialiased">
-      <body className="min-h-full">{children}</body>
+     <body className="min-h-full">
+  {children}
+  <SessionTimeout />
+</body>
     </html>
   );
 }

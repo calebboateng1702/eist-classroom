@@ -109,12 +109,11 @@ export function parseQuizQuestionsFromText(text: string): QuizPdfParseResult {
     });
   }
 
-  const cappedQuestions = questions.slice(0, 30);
   return {
-    questions: cappedQuestions,
-    skippedQuestionCount: skippedQuestionCount + Math.max(0, questions.length - 30),
-    unansweredQuestionCount: cappedQuestions.filter(
-      ({ options }) => !options.some(({ isCorrect }) => isCorrect),
-    ).length,
-  };
+  questions,
+  skippedQuestionCount,
+  unansweredQuestionCount: questions.filter(
+    ({ options }) => !options.some(({ isCorrect }) => isCorrect),
+  ).length,
+};
 }

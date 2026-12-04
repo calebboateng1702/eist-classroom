@@ -163,7 +163,7 @@ const createQuizSchema = z.object({
   webcamProctoringEnabled: z.boolean(),
   availableFrom: localDateTimeSchema.optional(),
   availableUntil: localDateTimeSchema.optional(),
-  questions: z.array(quizQuestionSchema).min(1).max(30),
+  questions: z.array(quizQuestionSchema).min(1),
 });
 
 const questionSnapshotSchema = z.object({
@@ -1123,7 +1123,9 @@ export async function submitQuizAnswer(
   }
 
   try {
-    const user = await getCurrentUser();
+    const user = await getCurrentUser({
+  activeQuizSessionId: parsed.data.sessionId,
+});
     if (!user) {
       throw new QuizActionError("Your session has expired. Sign in again.");
     }

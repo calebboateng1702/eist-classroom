@@ -1,3 +1,4 @@
+
 import { PrismaPg } from "@prisma/adapter-pg";
 import { PrismaClient } from "../../generated/prisma/client";
 
@@ -12,8 +13,20 @@ const globalForPrisma = globalThis as typeof globalThis & {
 };
 
 function createPrismaClient() {
-  const adapter = new PrismaPg({ connectionString });
-  return new PrismaClient({ adapter });
+  const adapter = new PrismaPg({
+    connectionString,
+    max: 5,
+    idleTimeoutMillis: 10_000,
+    connectionTimeoutMillis: 15_000,
+  });
+
+  return new PrismaClient({
+    adapter,
+    transactionOptions: {
+      maxWait: 10_000,
+      timeout: 20_000,
+    },
+  });
 }
 
 export const prisma = globalForPrisma.prisma ?? createPrismaClient();

@@ -189,21 +189,22 @@ function QuizPdfImport({
       }
       const addedCount = onImport(result.questions);
       if (addedCount === 0) {
-        throw new Error("The quiz already has 30 questions. Remove some before importing more.");
-      }
+  throw new Error("No questions could be added to the quiz.");
+}
       const skippedMessage = result.skippedQuestionCount
         ? ` ${result.skippedQuestionCount} incomplete question(s) were skipped.`
         : "";
       const answerMessage = result.unansweredQuestionCount
         ? ` Check the correct answer for ${result.unansweredQuestionCount} question(s).`
         : " Review the detected correct answers.";
-      const limitMessage =
+      const limitMessage = "";
         addedCount < result.questions.length
           ? ` ${result.questions.length - addedCount} question(s) were not added because a quiz supports up to 30.`
           : "";
       setStatus(
-        `Added ${addedCount} question(s) to the editor.${skippedMessage}${limitMessage}${answerMessage}`,
-      );
+  `Added ${addedCount} question(s) to the editor.${skippedMessage}${answerMessage}`,
+);
+      ;
     } catch (caught) {
       setError(
         caught instanceof Error
@@ -304,19 +305,23 @@ export function CreateQuizForm({
   }
 
   function addQuestions(additionsFromSource: DraftQuestion[]) {
-    const currentQuestions = questionsRef.current;
-    const hasOnlyEmptyQuestion =
-      currentQuestions.length === 1 &&
-      !currentQuestions[0].prompt.trim() &&
-      currentQuestions[0].options.every((option) => !option.text.trim());
-    const existing = hasOnlyEmptyQuestion ? [] : currentQuestions;
-    const additions = additionsFromSource.slice(0, Math.max(0, 30 - existing.length));
-    const nextQuestions = [...existing, ...additions];
-    questionsRef.current = nextQuestions;
-    setQuestions(nextQuestions);
-    if (hasAiGeneratedQuestions) setReviewedAiQuestions(false);
-    return additions.length;
-  }
+  const currentQuestions = questionsRef.current;
+
+  const hasOnlyEmptyQuestion =
+    currentQuestions.length === 1 &&
+    !currentQuestions[0].prompt.trim() &&
+    currentQuestions[0].options.every((option) => !option.text.trim());
+
+  const existing = hasOnlyEmptyQuestion ? [] : currentQuestions;
+  const nextQuestions = [...existing, ...additionsFromSource];
+
+  questionsRef.current = nextQuestions;
+  setQuestions(nextQuestions);
+
+  if (hasAiGeneratedQuestions) setReviewedAiQuestions(false);
+
+  return additionsFromSource.length;
+}
 
   function updateQuestion(
     index: number,
@@ -354,7 +359,7 @@ export function CreateQuizForm({
       }));
       const addedCount = addQuestions(mapped);
       if (!addedCount) {
-        setGenerationError("This quiz already has 30 questions. Remove some before generating more.");
+        setGenerationError("The generated questions could not be added. Please try again.");
         return;
       }
       setHasAiGeneratedQuestions(true);

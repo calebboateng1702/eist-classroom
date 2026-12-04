@@ -9,7 +9,11 @@ domain. The current data model is EIST-specific and is not multi-tenant SaaS.
 ## Local setup
 
 1. Install dependencies with `npm install`.
-2. Copy `.env.example` to `.env` and set `DATABASE_URL`.
+2. Copy `.env.example` to `.env` and set `DATABASE_URL`. For Supabase, use
+   the transaction pooler (port `6543`) for app traffic and the session
+   pooler (port `5432`) as `DIRECT_URL` for Prisma CLI and migrations. The
+   Prisma CLI uses `DIRECT_URL` when set and otherwise falls back to
+   `DATABASE_URL`.
 3. Generate an authentication secret with `openssl rand -base64 32` and set
    it as `BETTER_AUTH_SECRET`.
 4. Keep `BETTER_AUTH_URL=http://localhost:3000` for local development.
@@ -131,7 +135,7 @@ Before the first public release:
    those obligations.
 2. Give staging a stable HTTPS URL and set its `BETTER_AUTH_URL` to that exact
    origin in Vercel's Preview environment. Set `BETTER_AUTH_SECRET`,
-   `DATABASE_URL`, `RESEND_API_KEY`, `EMAIL_FROM`, `SUPABASE_URL`, and
+   `DATABASE_URL`, `DIRECT_URL`, `RESEND_API_KEY`, `EMAIL_FROM`, `SUPABASE_URL`, and
    `SUPABASE_SECRET_KEY`, and `CRON_SECRET` in the appropriate Vercel
    environment scopes. Use a
    separate private storage bucket for staging. Never reuse staging secrets in

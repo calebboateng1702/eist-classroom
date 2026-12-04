@@ -51,17 +51,21 @@ async function QuizAttemptContent({
   params: Promise<{ sessionId: string }>;
 }) {
   const { sessionId } = await params;
-  const user = await getCurrentUser();
-  if (!user) {
-    redirect("/login");
-  }
+
+const parsedId = uuidSchema.safeParse(sessionId);
+if (!parsedId.success) {
+  return <Unavailable message="This quiz attempt is unavailable." />;
+}
+
+const user = await getCurrentUser({
+  activeQuizSessionId: parsedId.data,
+});
+
+if (!user) {
+  redirect("/login");
+}
   if (!user.permissions.includes("quizzes.take.own")) {
     return <Unavailable message="Your account does not have permission to take quizzes." />;
-  }
-
-  const parsedId = uuidSchema.safeParse(sessionId);
-  if (!parsedId.success) {
-    return <Unavailable message="This quiz attempt is unavailable." />;
   }
 
   const advancedPastExpiredQuestions = await expireOverdueQuizQuestions(
