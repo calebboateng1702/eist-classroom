@@ -34,7 +34,10 @@ export async function POST(request: Request, { params }: RouteContext) {
   const user = await getCurrentUser();
   if (!user) return responseError("Sign in to continue.", 401);
   if (!user.permissions.includes("quizzes.take.own")) {
-    return responseError("You do not have permission to submit quiz answers.", 403);
+    return responseError(
+      "You do not have permission to submit quiz answers.",
+      403,
+    );
   }
   const { sessionId } = await params;
   if (!/^[0-9a-f-]{36}$/i.test(sessionId)) {
@@ -43,7 +46,10 @@ export async function POST(request: Request, { params }: RouteContext) {
 
   const body = await request.json().catch(() => null);
   const parsed = uploadRequestSchema.safeParse(body);
-  if (!parsed.success || !isSupportedVideoContentType(parsed.data.contentType)) {
+  if (
+    !parsed.success ||
+    !isSupportedVideoContentType(parsed.data.contentType)
+  ) {
     return responseError("The video format is not supported.", 400);
   }
 
@@ -83,7 +89,10 @@ export async function POST(request: Request, { params }: RouteContext) {
     attempt.deadlineAt <= new Date() ||
     attempt.question.timeLimitSeconds > MAX_VIDEO_ANSWER_SECONDS
   ) {
-    return responseError("The video answer question is no longer available.", 409);
+    return responseError(
+      "The video answer question is no longer available.",
+      409,
+    );
   }
 
   const rateLimit = await checkRateLimit("quiz-video-upload", user.id, {
@@ -93,7 +102,10 @@ export async function POST(request: Request, { params }: RouteContext) {
   if (!rateLimit.allowed) {
     return responseError(rateLimitMessage(rateLimit.retryAfterSeconds), 429);
   }
-  const contentType = parsed.data.contentType.split(";")[0].trim().toLowerCase();
+  const contentType = parsed.data.contentType
+    .split(";")[0]
+    .trim()
+    .toLowerCase();
   const extension =
     contentType === "video/webm"
       ? "webm"
@@ -133,6 +145,7 @@ export async function POST(request: Request, { params }: RouteContext) {
         videoContentType: contentType,
         videoSizeBytes: null,
         videoUploadedAt: null,
+        videoUploadStartedAt: now,
         videoExpiresAt: addQuizMediaRetentionDays(now),
       },
     });
@@ -141,7 +154,10 @@ export async function POST(request: Request, { params }: RouteContext) {
       try {
         await deletePrivateDocument(upload.key);
       } catch (cleanupError) {
-        console.error("Unused replacement video could not be removed:", cleanupError);
+        console.error(
+          "Unused replacement video could not be removed:",
+          cleanupError,
+        );
       }
 
       return responseError(
@@ -156,7 +172,10 @@ export async function POST(request: Request, { params }: RouteContext) {
       try {
         await deletePrivateDocument(previousStorageKey);
       } catch (cleanupError) {
-        console.error("Previous quiz video could not be removed:", cleanupError);
+        console.error(
+          "Previous quiz video could not be removed:",
+          cleanupError,
+        );
       }
     }
 
@@ -174,9 +193,6 @@ export async function POST(request: Request, { params }: RouteContext) {
     }
 
     console.error("Quiz video upload could not be prepared:", error);
-    return responseError(
-      "A secure video upload could not be prepared.",
-      503,
-    );
+    return responseError("A secure video upload could not be prepared.", 503);
   }
 }
