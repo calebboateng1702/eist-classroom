@@ -1,0 +1,465 @@
+diff --git a/.env.example b/.env.example
+index 4c2364c..4f6b319 100644
+--- a/.env.example
++++ b/.env.example
+@@ -15,5 +15,5 @@ GMAIL_APP_PASSWORD="abcd efgh ijkl mnop"
+ GEMINI_API_KEY="your_gemini_api_key"
+ GEMINI_MODEL="your-gemini-model"
+ 
+-# Optional: database connections per server instance (1-10, default 1).
++# Optional: database connections per server instance (1-10, default 3).
+ # DATABASE_POOL_MAX="3"
+diff --git a/src/app/loading.tsx b/src/app/loading.tsx
+new file mode 100644
+index 0000000..0184b6f
+--- /dev/null
++++ b/src/app/loading.tsx
+@@ -0,0 +1,22 @@
++// Shown immediately while a page's data loads, so navigating never looks frozen.
++export default function Loading() {
++  return (
++    <main
++      className="workspace-page mx-auto min-h-screen max-w-6xl px-4 py-8 sm:px-6"
++      aria-busy="true"
++    >
++      <p role="status" className="sr-only">
++        Loading…
++      </p>
++      <div className="animate-pulse space-y-6" aria-hidden="true">
++        <div className="h-8 w-56 rounded-lg bg-slate-200/70" />
++        <div className="h-4 w-80 max-w-full rounded bg-slate-200/60" />
++        <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-3">
++          {Array.from({ length: 6 }, (_, index) => (
++            <div key={index} className="h-32 rounded-2xl bg-slate-200/60" />
++          ))}
++        </div>
++      </div>
++    </main>
++  );
++}
+diff --git a/src/lib/auth.ts b/src/lib/auth.ts
+index d826f7f..8b105b9 100644
+--- a/src/lib/auth.ts
++++ b/src/lib/auth.ts
+@@ -111,8 +111,13 @@ export const auth = betterAuth({
+   session: {
+     expiresIn: 60 * 60 * 24 * 7,
+     updateAge: 60 * 60 * 24,
++    // Saves two database queries per request. Safe because getCurrentUser,
++    // the session status route and the quiz endpoints still verify the session
++    // row in the database, so a session revoked by signing in elsewhere is
++    // rejected immediately.
+     cookieCache: {
+-      enabled: false,
++      enabled: true,
++      maxAge: 60,
+     },
+   },
+   rateLimit: {
+@@ -122,6 +127,9 @@ export const auth = betterAuth({
+     window: 60,
+     max: 100,
+     customRules: {
++      // Read-only and polled by every open tab; limiting it by IP throttles a
++      // whole campus network that shares one address.
++      "/get-session": false,
+       "/sign-in/email": {
+         window: 60,
+         max: 5,
+diff --git a/src/lib/current-user.ts b/src/lib/current-user.ts
+index d241148..65356bb 100644
+--- a/src/lib/current-user.ts
++++ b/src/lib/current-user.ts
+@@ -1,136 +1,163 @@
+ 
++import { cache } from "react";
+ import { headers } from "next/headers";
+ import { redirect } from "next/navigation";
+ import { auth } from "@/lib/auth";
+ import { prisma } from "@/lib/prisma";
+ 
+ const IDLE_LIMIT_MS = 15 * 60 * 1000;
+-
+-export async function getCurrentUser({
+-  allowPasswordChange = false,
+-  activeQuizSessionId,
+-}: {
+-  allowPasswordChange?: boolean;
+-  activeQuizSessionId?: string;
+-} = {}) {
+-  const session = await auth.api.getSession({
+-    headers: await headers(),
+-  });
+-
+-  if (!session) return null;
+-
+-  const now = new Date();
+-  const idleCutoff = new Date(now.getTime() - IDLE_LIMIT_MS);
+-
+-  const databaseSession = await prisma.session.findFirst({
+-    where: {
+-      id: session.session.id,
+-      userId: session.user.id,
+-    },
+-    select: {
+-      id: true,
+-      expiresAt: true,
+-      lastActivityAt: true,
+-    },
+-  });
+-
+-  if (!databaseSession || databaseSession.expiresAt <= now) {
+-    return null;
+-  }
+-
+-  let validQuizExemption = false;
+-
+-  if (activeQuizSessionId) {
+- const activeAttempt = await prisma.quizSession.findFirst({
+-  where: {
+-    id: activeQuizSessionId,
+-    userId: session.user.id,
+-    status: "IN_PROGRESS",
+-  },
+-  select: { id: true },
+-});
+-
+-    validQuizExemption = Boolean(activeAttempt);
+-  }
+-
+-  if (databaseSession.lastActivityAt <= idleCutoff && !validQuizExemption) {
+-    await prisma.session.deleteMany({
+-      where: {
+-        id: databaseSession.id,
+-        userId: session.user.id,
+-        lastActivityAt: { lte: idleCutoff },
+-      },
++// Idle is measured in minutes, so last activity only needs refreshing about
++// once a minute instead of on every single page and component render.
++const ACTIVITY_WRITE_INTERVAL_MS = 60 * 1000;
++
++/**
++ * Memoised per request (React cache): the page, the header and any other server
++ * component that asks for the user share one lookup instead of repeating it.
++ * Session and user are read in parallel, and the activity timestamp is only
++ * written when it is stale.
++ */
++const loadCurrentUser = cache(
++  async (allowPasswordChange: boolean, activeQuizSessionId: string | undefined) => {
++    const session = await auth.api.getSession({
++      headers: await headers(),
+     });
+ 
+-    return null;
+-  }
+-
+-  const updated = await prisma.session.updateMany({
+-  where: {
+-    id: databaseSession.id,
+-    userId: session.user.id,
+-    expiresAt: { gt: now },
+-  },
+-  data: { lastActivityAt: now },
+-});
++    if (!session) return null;
+ 
+-if (updated.count !== 1) {
+-  return null;
+-}
++    const now = new Date();
++    const idleCutoff = new Date(now.getTime() - IDLE_LIMIT_MS);
+ 
+-  const user = await prisma.user.findUnique({
+-    where: { id: session.user.id },
+-    select: {
+-      id: true,
+-      email: true,
+-      firstName: true,
+-      lastName: true,
+-      phone: true,
+-      status: true,
+-      mustChangePassword: true,
+-      userRoles: {
++    const [databaseSession, user] = await Promise.all([
++      prisma.session.findFirst({
++        where: {
++          id: session.session.id,
++          userId: session.user.id,
++        },
++        select: {
++          id: true,
++          expiresAt: true,
++          lastActivityAt: true,
++        },
++      }),
++      prisma.user.findUnique({
++        where: { id: session.user.id },
+         select: {
+-          role: {
++          id: true,
++          email: true,
++          firstName: true,
++          lastName: true,
++          phone: true,
++          status: true,
++          mustChangePassword: true,
++          userRoles: {
+             select: {
+-              name: true,
+-              permissions: {
++              role: {
+                 select: {
+-                  permission: {
+-                    select: { name: true },
++                  name: true,
++                  permissions: {
++                    select: {
++                      permission: {
++                        select: { name: true },
++                      },
++                    },
+                   },
+                 },
+               },
+             },
+           },
+         },
+-      },
+-    },
+-  });
++      }),
++    ]);
++
++    // Revoked (for example by signing in elsewhere) or expired sessions end here.
++    if (!databaseSession || databaseSession.expiresAt <= now) {
++      return null;
++    }
++
++    const isIdle = databaseSession.lastActivityAt <= idleCutoff;
++
++    if (isIdle) {
++      let validQuizExemption = false;
++
++      if (activeQuizSessionId) {
++        const activeAttempt = await prisma.quizSession.findFirst({
++          where: {
++            id: activeQuizSessionId,
++            userId: session.user.id,
++            status: "IN_PROGRESS",
++          },
++          select: { id: true },
++        });
++        validQuizExemption = Boolean(activeAttempt);
++      }
++
++      if (!validQuizExemption) {
++        await prisma.session.deleteMany({
++          where: {
++            id: databaseSession.id,
++            userId: session.user.id,
++            lastActivityAt: { lte: idleCutoff },
++          },
++        });
++
++        return null;
++      }
++    }
++
++    if (
++      isIdle ||
++      now.getTime() - databaseSession.lastActivityAt.getTime() >=
++        ACTIVITY_WRITE_INTERVAL_MS
++    ) {
++      const updated = await prisma.session.updateMany({
++        where: {
++          id: databaseSession.id,
++          userId: session.user.id,
++          expiresAt: { gt: now },
++        },
++        data: { lastActivityAt: now },
++      });
+ 
+-  if (!user || user.status !== "ACTIVE") return null;
++      if (updated.count !== 1) {
++        return null;
++      }
++    }
+ 
+-  if (user.mustChangePassword && !allowPasswordChange) {
+-    redirect("/change-password");
+-  }
++    if (!user || user.status !== "ACTIVE") return null;
+ 
+-  const roles = user.userRoles.map(({ role }) => role.name);
++    if (user.mustChangePassword && !allowPasswordChange) {
++      redirect("/change-password");
++    }
+ 
+-  const permissions = [
+-    ...new Set(
+-      user.userRoles.flatMap(({ role }) =>
+-        role.permissions.map(({ permission }) => permission.name),
++    const roles = user.userRoles.map(({ role }) => role.name);
++
++    const permissions = [
++      ...new Set(
++        user.userRoles.flatMap(({ role }) =>
++          role.permissions.map(({ permission }) => permission.name),
++        ),
+       ),
+-    ),
+-  ];
+-
+-  return {
+-    id: user.id,
+-    email: user.email,
+-    firstName: user.firstName,
+-    lastName: user.lastName,
+-    phone: user.phone,
+-    mustChangePassword: user.mustChangePassword,
+-    roles,
+-    permissions,
+-  };
++    ];
++
++    return {
++      id: user.id,
++      email: user.email,
++      firstName: user.firstName,
++      lastName: user.lastName,
++      phone: user.phone,
++      mustChangePassword: user.mustChangePassword,
++      roles,
++      permissions,
++    };
++  },
++);
++
++export async function getCurrentUser({
++  allowPasswordChange = false,
++  activeQuizSessionId,
++}: {
++  allowPasswordChange?: boolean;
++  activeQuizSessionId?: string;
++} = {}) {
++  return loadCurrentUser(allowPasswordChange, activeQuizSessionId);
+ }
+diff --git a/src/lib/prisma.ts b/src/lib/prisma.ts
+index e51f18a..4b5c27c 100644
+--- a/src/lib/prisma.ts
++++ b/src/lib/prisma.ts
+@@ -16,13 +16,14 @@ const configuredPool = Number.parseInt(process.env.DATABASE_POOL_MAX ?? "", 10);
+ const poolSize =
+   Number.isInteger(configuredPool) && configuredPool >= 1 && configuredPool <= 10
+     ? configuredPool
+-    : 1;
++    : 3;
+ 
+ function createPrismaClient() {
+   const adapter = new PrismaPg({
+     connectionString,
+-    // One connection per serverless instance by default. Raise it (for example
+-    // to 3) when the database pooler allows, so parallel queries can overlap.
++    // Three connections per server instance by default so independent queries
++    // can overlap (the pooler on port 6543 handles this comfortably). Set
++    // DATABASE_POOL_MAX=1 to restore the previous behaviour.
+     max: poolSize,
+     idleTimeoutMillis: 10_000,
+     connectionTimeoutMillis: 15_000,
+diff --git a/src/lib/rate-limit.ts b/src/lib/rate-limit.ts
+index 9d21389..f571c12 100644
+--- a/src/lib/rate-limit.ts
++++ b/src/lib/rate-limit.ts
+@@ -1,4 +1,5 @@
+ import { randomUUID } from "node:crypto";
++import { Prisma } from "../../generated/prisma/client";
+ import { prisma } from "@/lib/prisma";
+ import {
+   evaluateWindow,
+@@ -16,9 +17,12 @@ export function rateLimitMessage(retryAfterSeconds: number) {
+ /**
+  * Database-backed fixed-window limiter for server actions. Better Auth's own
+  * limiter only covers /api/auth/*, so actions need this. Rows live in the
+- * existing `RateLimit` table under an `action:` key prefix, and the row is
+- * locked while deciding so concurrent requests are counted correctly across
+- * serverless instances.
++ * existing `RateLimit` table under an `action:` key prefix.
++ *
++ * The whole check-and-increment is ONE atomic SQL statement (one database
++ * round trip, no transaction), so concurrent requests are still counted
++ * correctly across serverless instances. A rejected request updates nothing,
++ * so it neither extends the window nor raises the count.
+  */
+ export async function checkRateLimit(
+   name: string,
+@@ -26,41 +30,36 @@ export async function checkRateLimit(
+   rule: RateLimitRule,
+ ) {
+   const key = `action:${name}:${subject}`;
++  const nowMs = BigInt(Date.now());
++  const windowMs = BigInt(rule.windowSeconds * 1000);
++  const windowClosed = Prisma.sql`("RateLimit"."lastRequest" <= 0 OR ${nowMs}::bigint < "RateLimit"."lastRequest" OR ${nowMs}::bigint - "RateLimit"."lastRequest" >= ${windowMs}::bigint)`;
+ 
+-  return prisma.$transaction(async (transaction) => {
+-    await transaction.$executeRaw`
+-      INSERT INTO "RateLimit" ("id", "key", "count", "lastRequest")
+-      VALUES (${randomUUID()}, ${key}, 0, 0)
+-      ON CONFLICT ("key") DO NOTHING
+-    `;
++  const updated = await prisma.$queryRaw<{ count: number }[]>`
++    INSERT INTO "RateLimit" ("id", "key", "count", "lastRequest")
++    VALUES (${randomUUID()}, ${key}, 1, ${nowMs}::bigint)
++    ON CONFLICT ("key") DO UPDATE SET
++      "count" = CASE WHEN ${windowClosed} THEN 1 ELSE "RateLimit"."count" + 1 END,
++      "lastRequest" = CASE WHEN ${windowClosed} THEN ${nowMs}::bigint ELSE "RateLimit"."lastRequest" END
++    WHERE ${windowClosed} OR "RateLimit"."count" < ${rule.limit}::int
++    RETURNING "count"
++  `;
+ 
+-    const rows = await transaction.$queryRaw<
+-      { count: number; lastRequest: bigint }[]
+-    >`
+-      SELECT "count", "lastRequest" FROM "RateLimit"
+-      WHERE "key" = ${key}
+-      FOR UPDATE
+-    `;
++  if (updated.length > 0) {
++    return { allowed: true, retryAfterSeconds: 0 };
++  }
+ 
+-    const row = rows[0];
+-    const decision = evaluateWindow(
+-      row ? { count: row.count, windowStart: Number(row.lastRequest) } : null,
+-      Date.now(),
+-      rule,
+-    );
+-
+-    if (decision.allowed) {
+-      await transaction.$executeRaw`
+-        UPDATE "RateLimit"
+-        SET "count" = ${decision.next.count},
+-            "lastRequest" = ${BigInt(decision.next.windowStart)}
+-        WHERE "key" = ${key}
+-      `;
+-    }
+-
+-    return {
+-      allowed: decision.allowed,
+-      retryAfterSeconds: decision.retryAfterSeconds,
+-    };
+-  });
++  // Rejected (rare): read the window only to tell the caller how long to wait.
++  const rows = await prisma.$queryRaw<{ count: number; lastRequest: bigint }[]>`
++    SELECT "count", "lastRequest" FROM "RateLimit" WHERE "key" = ${key}
++  `;
++  const row = rows[0];
++  const decision = evaluateWindow(
++    row ? { count: row.count, windowStart: Number(row.lastRequest) } : null,
++    Date.now(),
++    rule,
++  );
++  return {
++    allowed: decision.allowed,
++    retryAfterSeconds: decision.retryAfterSeconds,
++  };
+ }
