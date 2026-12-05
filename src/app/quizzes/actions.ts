@@ -3,6 +3,8 @@
 import { randomInt } from "node:crypto";
 import { Prisma } from "../../../generated/prisma/client";
 import { revalidatePath } from "next/cache";
+import { redirect } from "next/navigation";
+import { after } from "next/server";
 import { z } from "zod";
 import { getCurrentUser } from "@/lib/current-user";
 import {
@@ -23,10 +25,7 @@ import {
   emailWorkspaceNotification,
   type NotificationRecipient,
 } from "@/lib/notification-delivery";
-import {
-  recordQuizQuestionAnswer,
-  QuizProgressError,
-} from "@/lib/quiz-attempt-progress";
+import { QuizProgressError } from "@/lib/quiz-attempt-progress";
 import { countPendingManualReviews } from "@/lib/quiz-manual-review";
 import {
   addQuizMediaRetentionDays,
@@ -182,13 +181,6 @@ const questionSnapshotSchema = z.object({
 });
 
 const questionsSnapshotSchema = z.array(questionSnapshotSchema);
-const answerSchema = z.object({
-  sessionId: uuidSchema,
-  questionIndex: z.number().int().nonnegative(),
-  optionIds: z.array(uuidSchema).max(8),
-  answerText: z.string().max(5000),
-});
-
 function readString(formData: FormData, key: string) {
   const value = formData.get(key);
   return typeof value === "string" ? value : "";
@@ -716,7 +708,23 @@ export async function publishQuiz(
   }
 }
 
+/**
+ * One action for the single quiz button: it opens the existing in-progress
+ * attempt or creates the first one, then goes straight to the attempt page in
+ * the same round trip. It never creates a second active session.
+ */
 export async function startQuiz(
+  previousState: QuizActionState,
+  formData: FormData,
+): Promise<QuizActionState> {
+  const result = await openQuizAttempt(previousState, formData);
+  if (result.sessionId && !result.error) {
+    redirect(`/quizzes/attempt/${result.sessionId}`);
+  }
+  return result;
+}
+
+async function openQuizAttempt(
   _previousState: QuizActionState,
   formData: FormData,
 ): Promise<QuizActionState> {
@@ -1082,89 +1090,26 @@ export async function startQuiz(
     }
 
     if (newlyStarted) {
-      await emailWorkspaceNotification(
-        notificationRecipients,
-        {
-          type: "QUIZ",
-          title: `Quiz attempt started: ${quiz.courseOffering.course.code}`,
-          message: `${user.firstName} ${user.lastName} started "${quiz.title}" for ${quiz.courseOffering.course.title}.`,
-        },
-        "/quizzes",
-      );
+      // Staff email must never delay the student's quiz: send it afterwards.
+      const recipients = notificationRecipients;
+      after(async () => {
+        try {
+          await emailWorkspaceNotification(
+            recipients,
+            {
+              type: "QUIZ",
+              title: `Quiz attempt started: ${quiz.courseOffering.course.code}`,
+              message: `${user.firstName} ${user.lastName} started "${quiz.title}" for ${quiz.courseOffering.course.title}.`,
+            },
+            "/quizzes",
+          );
+        } catch (error) {
+          console.error("Quiz start notification email failed:", error);
+        }
+      });
     }
 
-    revalidatePath("/quizzes");
-    revalidatePath("/");
     return { success: "Quiz started.", sessionId: created.id };
-  } catch (error) {
-    return actionError(error);
-  }
-}
-
-export async function submitQuizAnswer(
-  _previousState: QuizActionState,
-  formData: FormData,
-): Promise<QuizActionState> {
-  let submittedOptionIds: unknown;
-  try {
-    submittedOptionIds = JSON.parse(readString(formData, "optionIds") || "[]");
-  } catch {
-    return { error: "Choose valid answer options." };
-  }
-
-  const parsed = answerSchema.safeParse({
-    sessionId: readString(formData, "sessionId"),
-    questionIndex: Number(readString(formData, "questionIndex")),
-    optionIds: submittedOptionIds,
-    answerText: readString(formData, "answerText"),
-  });
-  if (!parsed.success) {
-    return { error: validationMessage(parsed.error) };
-  }
-
-  try {
-    const user = await getCurrentUser({
-  activeQuizSessionId: parsed.data.sessionId,
-});
-    if (!user) {
-      throw new QuizActionError("Your session has expired. Sign in again.");
-    }
-    if (!user.permissions.includes("quizzes.take.own")) {
-      throw new QuizActionError("You do not have permission to submit quiz answers.");
-    }
-    const answerLimit = await checkRateLimit("quiz-answer", user.id, {
-      limit: 30,
-      windowSeconds: 60,
-    });
-    if (!answerLimit.allowed) {
-      throw new QuizActionError(rateLimitMessage(answerLimit.retryAfterSeconds));
-    }
-
-    const outcome = await prisma.$transaction(
-      (transaction) =>
-        recordQuizQuestionAnswer(transaction, {
-          sessionId: parsed.data.sessionId,
-          userId: user.id,
-          questionIndex: parsed.data.questionIndex,
-          optionIds: parsed.data.optionIds,
-          answerText: parsed.data.answerText,
-          now: new Date(),
-        }),
-      { isolationLevel: Prisma.TransactionIsolationLevel.Serializable },
-    );
-
-    revalidatePath("/quizzes");
-    revalidatePath(`/quizzes/attempt/${parsed.data.sessionId}`);
-    return {
-      success: outcome.isComplete
-        ? "Quiz completed."
-        : outcome.timedOut
-          ? "Time expired for that question. Moving to the next question."
-          : "Answer recorded.",
-      sessionId: parsed.data.sessionId,
-      timedOut: outcome.timedOut,
-      isComplete: outcome.isComplete,
-    };
   } catch (error) {
     return actionError(error);
   }

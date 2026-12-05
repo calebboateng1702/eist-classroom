@@ -698,6 +698,15 @@ model QuizQuestionAttempt {
   videoSizeBytes   Int?
   videoUploadedAt  DateTime?
   videoExpiresAt   DateTime?
+  // Server-stamped moment the video upload was prepared. A video is on time
+  // only if this is before deadlineAt; finishing the transfer may then use the
+  // bounded upload grace window.
+  videoUploadStartedAt DateTime?
+  // Unsubmitted selection saved while the question is open (before the
+  // deadline). Used to auto-submit what the student had chosen when time runs
+  // out, so it is preserved rather than discarded.
+  draftResponse    Json?
+  draftSavedAt     DateTime?
 
   quizSession QuizSession  @relation(fields: [quizSessionId], references: [id], onDelete: Cascade)
   question    QuizQuestion @relation(fields: [questionId], references: [id])

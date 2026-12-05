@@ -295,3 +295,22 @@ Better Auth credential accounts because their hash format has not been
 confirmed. Verify and migrate any existing accounts before launch; otherwise,
 provision new accounts with the bootstrap workflow and handle legacy accounts
 through a verified credential reset process.
+
+## Quiz timing policy
+
+The server clock is authoritative; the browser timer only triggers submission.
+Selections are autosaved as drafts while a question is open. When time runs out:
+
+| Student's situation | Result |
+| --- | --- |
+| Selected option(s) but did not submit | The saved selection is submitted automatically |
+| Typed a written answer but did not submit | The saved text is submitted for lecturer review |
+| Selected nothing | Empty response, recorded as timed out |
+| Video recorded and confirmed | Accepted |
+| Video upload started before the deadline, still uploading | May finish within 90 seconds, then it is accepted |
+| Video not uploaded in time | Empty response, recorded as timed out |
+| Answer already submitted | Never submitted again |
+
+Anything the browser sends after the deadline is ignored; only drafts saved
+before the deadline count. Recording stops 4 seconds before the deadline so the
+upload can start in time.

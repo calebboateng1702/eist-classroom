@@ -13,6 +13,11 @@ import {
 import { isSameOriginRequest } from "@/lib/quiz-media-access";
 import { prisma } from "@/lib/prisma";
 
+import {
+  VIDEO_UPLOAD_GRACE_SECONDS,
+  videoUploadCutoff,
+} from "@/lib/quiz-answer-policy";
+
 type RouteContext = { params: Promise<{ sessionId: string }> };
 const confirmSchema = z.object({
   questionIndex: z.number().int().nonnegative(),
@@ -27,21 +32,28 @@ function responseError(message: string, status: number) {
 
 async function clearFailedUpload(attemptId: string, storageKey: string) {
   let removed = false;
+
   try {
     await deletePrivateDocument(storageKey);
     removed = true;
   } catch (error) {
     console.error("Invalid quiz video could not be removed:", error);
   }
+
   if (!removed) return;
+
   await prisma.quizQuestionAttempt.updateMany({
-    where: { id: attemptId, videoStorageKey: storageKey },
+    where: {
+      id: attemptId,
+      videoStorageKey: storageKey,
+    },
     data: {
       videoStorageKey: null,
       videoFileName: null,
       videoContentType: null,
       videoSizeBytes: null,
       videoUploadedAt: null,
+      videoUploadStartedAt: null,
       videoExpiresAt: null,
     },
   });
@@ -92,6 +104,7 @@ export async function POST(request: Request, { params }: RouteContext) {
       videoStorageKey: true,
       videoContentType: true,
       videoUploadedAt: true,
+      videoUploadStartedAt: true,
       question: { select: { type: true } },
     },
   });
@@ -112,8 +125,18 @@ export async function POST(request: Request, { params }: RouteContext) {
     );
   }
 
-  if (attempt.deadlineAt <= new Date()) {
-    return responseError("The video upload deadline has passed.", 409);
+  const uploadStartedAt = attempt.videoUploadStartedAt;
+
+  if (
+    !uploadStartedAt ||
+    uploadStartedAt >= attempt.deadlineAt ||
+    new Date() >
+      videoUploadCutoff(attempt.deadlineAt, VIDEO_UPLOAD_GRACE_SECONDS)
+  ) {
+    return responseError(
+      "The video upload deadline or grace period has passed.",
+      409,
+    );
   }
   let metadata: Awaited<ReturnType<typeof inspectPrivateDocument>>;
   try {
@@ -138,13 +161,19 @@ export async function POST(request: Request, { params }: RouteContext) {
     );
   }
   const confirmedAt = new Date();
+  if (
+    confirmedAt >
+    videoUploadCutoff(attempt.deadlineAt, VIDEO_UPLOAD_GRACE_SECONDS)
+  ) {
+    return responseError("The video upload grace period has passed.", 409);
+  }
   const updated = await prisma.quizQuestionAttempt.updateMany({
     where: {
       id: attempt.id,
       submittedAt: null,
       videoStorageKey: attempt.videoStorageKey,
       videoUploadedAt: null,
-      deadlineAt: { gt: confirmedAt },
+      videoUploadStartedAt: uploadStartedAt,
       quizSession: {
         userId: user.id,
         status: "IN_PROGRESS",
