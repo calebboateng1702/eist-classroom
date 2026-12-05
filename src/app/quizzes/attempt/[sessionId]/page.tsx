@@ -2,7 +2,6 @@ import Link from "next/link";
 import { redirect } from "next/navigation";
 import { Suspense } from "react";
 import { QuizRunner } from "@/app/quizzes/quiz-runner";
-import { IntegrityMonitor } from "@/app/quizzes/integrity-monitor";
 import { ProctoringCapture } from "@/app/quizzes/proctoring-capture";
 import { getCurrentUser } from "@/lib/current-user";
 import { prisma } from "@/lib/prisma";
@@ -243,7 +242,6 @@ if (!user) {
     <main className="min-h-screen bg-[#00381f] px-4 py-5 text-white sm:px-8 sm:py-8">
       <Header />
       <section className="mx-auto mt-8 max-w-4xl">
-        <IntegrityMonitor sessionId={session.id} />
         <ProctoringCapture
           sessionId={session.id}
           enabled={

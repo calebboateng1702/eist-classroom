@@ -1,5 +1,5 @@
 "use client";
-
+import { IntegrityMonitor } from "@/app/quizzes/integrity-monitor";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { useRouter } from "next/navigation";
 import {
@@ -93,62 +93,54 @@ export function QuizRunner({
   }, [deadlineMs, getServerNow]);
 
   // ---- Draft autosave: keeps the unsubmitted selection safe on the server ----
- 
-// ---- Draft autosave: keeps the unsubmitted selection safe on the server ----
-const flushDraft = useCallback(async () => {
-  const state = saveStateRef.current;
+  const flushDraft = useCallback(async () => {
+    const state = saveStateRef.current;
+    if (state.inFlight) {
+      state.dirty = true;
+      return;
+    }
+    state.inFlight = true;
+    try {
+      do {
+        state.dirty = false;
+        const {
+          current: view,
+          selectedIds: ids,
+          answerText: text,
+        } = latestRef.current;
+        const body = JSON.stringify({
+          attemptId: view.attemptId,
+          optionIds: ids,
+          answerText: text,
+        });
+        if (body === savedDraftRef.current) break;
+        const response = await fetch(
+          `/api/quizzes/attempt/${sessionId}/draft`,
+          {
+            method: "PUT",
+            headers: { "Content-Type": "application/json" },
+            credentials: "same-origin",
+            body,
+          },
+        );
 
-  if (state.inFlight) {
-    state.dirty = true;
-    return;
-  }
+        const result = await response.json().catch(() => null);
 
-  state.inFlight = true;
-
-  try {
-    do {
-      state.dirty = false;
-
-      const {
-        current: view,
-        selectedIds: ids,
-        answerText: text,
-      } = latestRef.current;
-
-      const body = JSON.stringify({
-        attemptId: view.attemptId,
-        optionIds: ids,
-        answerText: text,
-      });
-
-      if (body === savedDraftRef.current) break;
-
-      const response = await fetch(
-        `/api/quizzes/attempt/${sessionId}/draft`,
-        {
-          method: "PUT",
-          headers: { "Content-Type": "application/json" },
-          credentials: "same-origin",
-          body,
-        },
+        if (response.ok && result?.saved === true) {
+          savedDraftRef.current = body;
+          setError("");
+        } else {
+          setError("Your latest answer could not be saved. Please try again.");
+        }
+      } while (state.dirty);
+    } catch {
+      setError(
+        "Connection problem. Your latest answer may not have been saved.",
       );
-
-      const result = await response.json().catch(() => null);
-
-      if (response.ok && result?.saved === true) {
-        savedDraftRef.current = body;
-        setError("");
-      } else {
-        setError("Your latest answer could not be saved. Please try again.");
-      }
-    } while (state.dirty);
-  } catch {
-    setError("Connection problem. Your latest answer may not have been saved.");
-  } finally {
-    state.inFlight = false;
-  }
-}, [sessionId]);
-
+    } finally {
+      state.inFlight = false;
+    }
+  }, [sessionId]);
 
   useEffect(() => {
     if (isVideo || submitting || completed) return;
@@ -319,6 +311,8 @@ const flushDraft = useCallback(async () => {
 
   return (
     <>
+      <IntegrityMonitor sessionId={sessionId} />
+
       <div className="mb-6 flex justify-end">
         <p className="rounded-full border border-white/15 bg-white/10 px-4 py-2 text-sm font-bold text-white/90">
           Question {current.questionIndex + 1} of {totalQuestions}

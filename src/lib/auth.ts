@@ -111,8 +111,13 @@ export const auth = betterAuth({
   session: {
     expiresIn: 60 * 60 * 24 * 7,
     updateAge: 60 * 60 * 24,
+    // Saves two database queries per request. Safe because getCurrentUser,
+    // the session status route and the quiz endpoints still verify the session
+    // row in the database, so a session revoked by signing in elsewhere is
+    // rejected immediately.
     cookieCache: {
-      enabled: false,
+      enabled: true,
+      maxAge: 60,
     },
   },
   rateLimit: {
@@ -122,6 +127,9 @@ export const auth = betterAuth({
     window: 60,
     max: 100,
     customRules: {
+      // Read-only and polled by every open tab; limiting it by IP throttles a
+      // whole campus network that shares one address.
+      "/get-session": false,
       "/sign-in/email": {
         window: 60,
         max: 5,
