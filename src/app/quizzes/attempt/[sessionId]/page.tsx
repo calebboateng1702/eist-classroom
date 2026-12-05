@@ -1,7 +1,7 @@
 import Link from "next/link";
 import { redirect } from "next/navigation";
 import { Suspense } from "react";
-import { QuizRunner } from "@/app/quizzes/quiz-runner";
+import { QuizAnswerForm } from "@/app/quizzes/forms";
 import { IntegrityMonitor } from "@/app/quizzes/integrity-monitor";
 import { ProctoringCapture } from "@/app/quizzes/proctoring-capture";
 import { getCurrentUser } from "@/lib/current-user";
@@ -224,16 +224,16 @@ if (!user) {
     return <Unavailable message="The current quiz question is unavailable." />;
   }
 
-  const attemptRecord = await prisma.quizQuestionAttempt.findUnique({
+  const attempt = await prisma.quizQuestionAttempt.findUnique({
     where: {
       quizSessionId_questionId: {
         quizSessionId: session.id,
         questionId: question.id,
       },
     },
-    select: { id: true, deadlineAt: true, submittedAt: true },
+    select: { deadlineAt: true, submittedAt: true },
   });
-  if (!attemptRecord || attemptRecord.submittedAt) {
+  if (!attempt || attempt.submittedAt) {
     return (
       <Unavailable message="The current question could not be loaded. Refresh the page to continue." />
     );
@@ -251,33 +251,58 @@ if (!user) {
             session.webcamConsentGiven
           }
         />
-        <div className="mb-6">
-          <p className="text-xs font-bold uppercase tracking-[0.16em] text-[#f2d879]">
-            {session.quiz.courseOffering.course.code} ·{" "}
-            {session.quiz.courseOffering.academicClass.code} ·{" "}
-            {session.quiz.courseOffering.academicYear.code}
+        <div className="mb-6 flex flex-wrap items-end justify-between gap-3">
+          <div>
+            <p className="text-xs font-bold uppercase tracking-[0.16em] text-[#f2d879]">
+              {session.quiz.courseOffering.course.code} ·{" "}
+              {session.quiz.courseOffering.academicClass.code} ·{" "}
+              {session.quiz.courseOffering.academicYear.code}
+            </p>
+            <h1 className="mt-2 text-xl font-bold tracking-tight sm:text-2xl">
+              {session.quiz.title}
+            </h1>
+          </div>
+          <p className="rounded-full border border-white/15 bg-white/10 px-4 py-2 text-sm font-bold text-white/90">
+            Question {session.currentQuestionIndex + 1} of {order.data.length}
           </p>
-          <h1 className="mt-2 text-xl font-bold tracking-tight sm:text-2xl">
-            {session.quiz.title}
-          </h1>
         </div>
-        <QuizRunner
-          key={attemptRecord.id}
-          sessionId={session.id}
-          totalQuestions={order.data.length}
-          serverNow={new Date().toISOString()}
-          initial={{
-            questionIndex: session.currentQuestionIndex,
-            attemptId: attemptRecord.id,
-            deadlineAt: attemptRecord.deadlineAt.toISOString(),
-            durationSeconds: question.timeLimitSeconds,
-            question: {
+        <div
+          className="mb-5 h-2 overflow-hidden rounded-full bg-white/15"
+          role="progressbar"
+          aria-label="Quiz progress"
+          aria-valuemin={0}
+          aria-valuemax={order.data.length}
+          aria-valuenow={session.currentQuestionIndex + 1}
+        >
+          <div
+            className="h-full rounded-full bg-[#d6ad2b] transition-[width]"
+            style={{
+              width: `${((session.currentQuestionIndex + 1) / order.data.length) * 100}%`,
+            }}
+          />
+        </div>
+        <div className="rounded-3xl border border-white/10 bg-white/[0.07] p-5 shadow-2xl backdrop-blur sm:p-8">
+          <div className="rounded-2xl bg-white p-5 text-[#17213d] shadow-inner sm:p-8">
+            <p className="mb-3 text-xs font-extrabold uppercase tracking-[0.16em] text-[#005531]">
+              Your question
+            </p>
+            <div className="whitespace-pre-wrap text-xl font-extrabold leading-snug sm:text-2xl">
+              {question.prompt}
+            </div>
+          </div>
+          <QuizAnswerForm
+            key={`${session.id}-${session.currentQuestionIndex}`}
+            sessionId={session.id}
+            questionIndex={session.currentQuestionIndex}
+            question={{
               prompt: question.prompt,
               type: question.type,
               options: question.options.map(({ id, text }) => ({ id, text })),
-            },
-          }}
-        />
+            }}
+            deadline={attempt.deadlineAt.toISOString()}
+            durationSeconds={question.timeLimitSeconds}
+          />
+        </div>
       </section>
     </main>
   );

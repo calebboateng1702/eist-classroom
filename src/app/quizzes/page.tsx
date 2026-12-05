@@ -777,14 +777,13 @@ async function StudentQuizzes({ userId }: { userId: string }) {
                         quizId={quiz.id}
                         webcamProctoringEnabled
                         defaultWebcamConsent={latestAttempt.webcamConsentGiven}
-                        hasActiveAttempt
                       />
                     ) : (
                       <Link
                         href={`/quizzes/attempt/${latestAttempt.id}`}
                         className="mt-4 inline-flex rounded-lg bg-[#006b3f] px-4 py-2.5 text-sm font-semibold text-white hover:bg-[#005531]"
                       >
-                        Continue quiz
+                        Resume quiz
                       </Link>
                     )
                   ) : latestAttempt ? (

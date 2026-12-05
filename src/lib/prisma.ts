@@ -12,18 +12,10 @@ const globalForPrisma = globalThis as typeof globalThis & {
   prisma?: PrismaClient;
 };
 
-const configuredPool = Number.parseInt(process.env.DATABASE_POOL_MAX ?? "", 10);
-const poolSize =
-  Number.isInteger(configuredPool) && configuredPool >= 1 && configuredPool <= 10
-    ? configuredPool
-    : 1;
-
 function createPrismaClient() {
   const adapter = new PrismaPg({
     connectionString,
-    // One connection per serverless instance by default. Raise it (for example
-    // to 3) when the database pooler allows, so parallel queries can overlap.
-    max: poolSize,
+    max: 1,
     idleTimeoutMillis: 10_000,
     connectionTimeoutMillis: 15_000,
   });
