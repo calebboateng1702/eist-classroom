@@ -11,8 +11,13 @@ import {
   MAX_BULK_BYTES,
   parseStudentCsv,
 } from "@/lib/bulk-student-import";
+import {
+  INVITATION_VALID_DAYS,
+  createActivationToken,
+} from "@/lib/account-invitation";
 import { prisma } from "@/lib/prisma";
 import { checkRateLimit, rateLimitMessage } from "@/lib/rate-limit";
+import { sendAccountInvitationEmail } from "@/lib/transactional-email";
 
 export type BulkCredential = {
   email: string;
@@ -188,19 +193,51 @@ export async function bulkProvisionStudents(
 
     revalidatePath("/admin/users");
     revalidatePath("/admin/academics");
-    return {
-      success: `${credentials.length} student account${
-        credentials.length === 1 ? "" : "s"
-      } created. Download the credentials now: passwords are shown once and cannot be recovered.`,
-      credentials: credentials.map(
-        ({ email, firstName, lastName, studentNumber, temporaryPassword }) => ({
-          email,
-          firstName,
-          lastName,
-          studentNumber,
-          temporaryPassword,
+    // Email an activation link to every student. Only students whose
+    // invitation could not be delivered keep a fallback temporary password.
+    const failed: typeof credentials = [];
+    for (let start = 0; start < credentials.length; start += 5) {
+      await Promise.all(
+        credentials.slice(start, start + 5).map(async (student) => {
+          try {
+            const token = await createActivationToken(student.id);
+            await sendAccountInvitationEmail({
+              to: student.email,
+              recipientName: student.firstName,
+              roleLabel: "student",
+              token,
+              validDays: INVITATION_VALID_DAYS,
+            });
+          } catch (error) {
+            console.error("Bulk invitation email failed:", {
+              userId: student.id,
+              error: error instanceof Error ? error.message : "Unknown error",
+            });
+            failed.push(student);
+          }
         }),
-      ),
+      );
+    }
+
+    const invited = credentials.length - failed.length;
+    return {
+      success:
+        `${credentials.length} student account${credentials.length === 1 ? "" : "s"} created. ` +
+        `${invited} activation email${invited === 1 ? "" : "s"} sent (links expire in ${INVITATION_VALID_DAYS} days).` +
+        (failed.length
+          ? ` ${failed.length} could not be emailed: download their temporary passwords now, they are shown once.`
+          : ""),
+      credentials: failed.length
+        ? failed.map(
+            ({ email, firstName, lastName, studentNumber, temporaryPassword }) => ({
+              email,
+              firstName,
+              lastName,
+              studentNumber,
+              temporaryPassword,
+            }),
+          )
+        : undefined,
     };
   } catch (error) {
     if (error instanceof BulkImportError) {

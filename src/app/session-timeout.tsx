@@ -11,10 +11,11 @@ const HEARTBEAT_INTERVAL_MS = 60 * 1000;
 
 export function SessionTimeout() {
   const { data: session, isPending } = authClient.useSession();
+  const userId = session?.user?.id;
   const pathname = usePathname();
   const router = useRouter();
 
-  const lastActivityRef = useRef(Date.now());
+  const lastActivityRef = useRef(0);
   const lastHeartbeatRef = useRef(0);
   const heartbeatInFlightRef = useRef(false);
   const signingOutRef = useRef(false);
@@ -29,7 +30,7 @@ export function SessionTimeout() {
   const quizSessionId = quizMatch?.[1] ?? null;
   const isQuizAttempt = Boolean(quizSessionId);
 
-  const signOut = useCallback(async () => {
+  const signOut = useCallback(async (reason: "idle" | "manual" = "manual") => {
     if (signingOutRef.current) return;
 
     signingOutRef.current = true;
@@ -46,7 +47,7 @@ export function SessionTimeout() {
         return;
       }
 
-      router.replace("/login");
+      router.replace(reason === "idle" ? "/login?reason=idle" : "/login");
       router.refresh();
     } catch {
       signingOutRef.current = false;
@@ -88,7 +89,7 @@ const sendHeartbeat = useCallback(
       });
 
       if (response.status === 401) {
-        void signOut();
+        void signOut("idle");
         return false;
       }
 
@@ -112,12 +113,11 @@ const sendHeartbeat = useCallback(
       return;
     }
 
-    lastActivityRef.current = Date.now();
-    setRemainingMs(IDLE_LIMIT_MS);
+   lastActivityRef.current = Date.now();
   }, [sendHeartbeat]);
 
   useEffect(() => {
-    if (isPending || !session?.user) return;
+  if (isPending || !userId) return;
 
     if (isQuizAttempt && quizSessionId) {
       const heartbeat = () => {
@@ -139,7 +139,7 @@ const sendHeartbeat = useCallback(
     }
 
     lastActivityRef.current = Date.now();
-    setRemainingMs(IDLE_LIMIT_MS);
+   
 
     const recordActivity = () => {
       if (signingOutRef.current) return;
@@ -170,7 +170,7 @@ const sendHeartbeat = useCallback(
       setRemainingMs(remaining);
 
       if (remaining <= 0) {
-        void signOut();
+        void signOut("idle");
       }
     }, 1000);
 
@@ -180,15 +180,15 @@ const sendHeartbeat = useCallback(
       );
       window.clearInterval(interval);
     };
-  }, [
-    isPending,
-    session?.user?.id,
-    isQuizAttempt,
-    quizSessionId,
-    pathname,
-    sendHeartbeat,
-    signOut,
-  ]);
+  },[
+  isPending,
+  userId,
+  isQuizAttempt,
+  quizSessionId,
+  pathname,
+  sendHeartbeat,
+  signOut,
+]);
 
   if (
     isPending ||

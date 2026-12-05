@@ -20,8 +20,9 @@ domain. The current data model is EIST-specific and is not multi-tenant SaaS.
    To test document uploads, create a private Supabase Storage bucket and set
    `SUPABASE_URL`, `SUPABASE_SECRET_KEY`, and `SUPABASE_STORAGE_BUCKET`
    in `.env`; uploads stay unavailable until these values are configured.
-   For email delivery, add `RESEND_API_KEY` and `EMAIL_FROM` from a verified
-   sender domain in Resend.
+   For email delivery, create a dedicated Gmail account for the system, turn
+   on 2-Step Verification, create an App Password, and set `GMAIL_USER` and
+   `GMAIL_APP_PASSWORD` (optionally `EMAIL_FROM`).
    To enable the optional Gemini AI features, set `GEMINI_API_KEY` and, if
    needed, `GEMINI_MODEL` in the server environment. The default model is
    `gemini-3.5-flash-lite`; never expose the API key to the browser or commit it.
@@ -83,10 +84,12 @@ signed-in operator are protected from status changes there.
   provisioning before issuing credentials.
 - Configure and verify email delivery before enabling password resets or
   account verification. EIST CLASSROOM sends password-reset and verification
-  emails using Resend; configure `RESEND_API_KEY` and a verified `EMAIL_FROM`
-  sender in the hosting provider's secret manager. The sender address/domain
-  is separate from the Vercel app hostname and must meet Resend's verification
-  requirements. `BETTER_AUTH_URL` must point to the public HTTPS app origin so
+  emails, account invitations and welcome emails through Gmail SMTP
+  (`smtp.gmail.com`); configure `GMAIL_USER` and `GMAIL_APP_PASSWORD` (a Google
+  App Password, never the account password) in the hosting provider's secret
+  manager. Gmail limits daily sending (about 500 recipients per day for a
+  free account, 2,000 for Google Workspace), so large imports may need to be
+  spread over several days. `BETTER_AUTH_URL` must point to the public HTTPS app origin so
   links route back to the application. Password reset links expire after one
   hour and revoke existing sessions.
 - Configure trusted proxy/IP headers for the selected hosting provider and
@@ -135,12 +138,12 @@ Before the first public release:
    those obligations.
 2. Give staging a stable HTTPS URL and set its `BETTER_AUTH_URL` to that exact
    origin in Vercel's Preview environment. Set `BETTER_AUTH_SECRET`,
-   `DATABASE_URL`, `DIRECT_URL`, `RESEND_API_KEY`, `EMAIL_FROM`, `SUPABASE_URL`, and
+   `DATABASE_URL`, `DIRECT_URL`, `GMAIL_USER`, `GMAIL_APP_PASSWORD`, `SUPABASE_URL`, and
    `SUPABASE_SECRET_KEY`, and `CRON_SECRET` in the appropriate Vercel
    environment scopes. Use a
    separate private storage bucket for staging. Never reuse staging secrets in
    Production or commit them.
-3. Verify the sender domain and `EMAIL_FROM` in Resend, then test password
+3. Confirm the Gmail App Password works, then test password
    reset and verification delivery on staging using staff-controlled test
    accounts. Do not send test messages to students.
 4. With the staging database selected as `DATABASE_URL`, review
@@ -279,8 +282,8 @@ count, and mark individual or all notifications as read. Publishing an
 assignment, learning material, or quiz creates in-app notifications and sends
 email to active enrolled students. Assignment submissions and newly started
 quiz attempts notify the assigned course staff in-app and by email.
-Notification email uses the configured Resend sender (`RESEND_API_KEY`,
-`EMAIL_FROM`) and canonical `BETTER_AUTH_URL`; delivery failures are logged
+Notification email uses the configured Gmail SMTP sender (`GMAIL_USER`,
+`GMAIL_APP_PASSWORD`) and canonical `BETTER_AUTH_URL`; delivery failures are logged
 without losing the in-app notification. Push delivery is not implemented.
 Users can update their own name and optional phone number at `/settings`, and
 change their password after verifying the current password; password changes
@@ -292,3 +295,22 @@ Better Auth credential accounts because their hash format has not been
 confirmed. Verify and migrate any existing accounts before launch; otherwise,
 provision new accounts with the bootstrap workflow and handle legacy accounts
 through a verified credential reset process.
+
+## Quiz timing policy
+
+The server clock is authoritative; the browser timer only triggers submission.
+Selections are autosaved as drafts while a question is open. When time runs out:
+
+| Student's situation | Result |
+| --- | --- |
+| Selected option(s) but did not submit | The saved selection is submitted automatically |
+| Typed a written answer but did not submit | The saved text is submitted for lecturer review |
+| Selected nothing | Empty response, recorded as timed out |
+| Video recorded and confirmed | Accepted |
+| Video upload started before the deadline, still uploading | May finish within 90 seconds, then it is accepted |
+| Video not uploaded in time | Empty response, recorded as timed out |
+| Answer already submitted | Never submitted again |
+
+Anything the browser sends after the deadline is ignored; only drafts saved
+before the deadline count. Recording stops 4 seconds before the deadline so the
+upload can start in time.

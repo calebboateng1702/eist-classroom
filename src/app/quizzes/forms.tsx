@@ -1,6 +1,6 @@
 "use client";
 
-import { useActionState, useCallback, useEffect, useRef, useState } from "react";
+import { useActionState, useEffect, useRef, useState } from "react";
 import { useRouter } from "next/navigation";
 import { FileUp, LoaderCircle, Sparkles } from "lucide-react";
 import {
@@ -10,7 +10,6 @@ import {
   publishQuiz,
   reviewProctoringSnapshot,
   startQuiz,
-  submitQuizAnswer,
   type QuizActionState,
   type QuizQuestionDraft,
 } from "@/app/quizzes/actions";
@@ -19,7 +18,6 @@ import {
   type ImportedQuizQuestion,
 } from "@/lib/quiz-pdf-import";
 import { MAX_VIDEO_ANSWER_SECONDS } from "@/lib/quiz-media-constants";
-import { VideoAnswerRecorder } from "@/app/quizzes/video-answer-recorder";
 
 const fieldClassName =
   "mt-1.5 w-full rounded-lg border border-slate-300 bg-white px-3 py-2.5 text-sm text-slate-900 outline-none focus:border-blue-700 focus:ring-2 focus:ring-blue-100";
@@ -195,16 +193,12 @@ function QuizPdfImport({
         ? ` ${result.skippedQuestionCount} incomplete question(s) were skipped.`
         : "";
       const answerMessage = result.unansweredQuestionCount
-        ? ` Check the correct answer for ${result.unansweredQuestionCount} question(s).`
-        : " Review the detected correct answers.";
-      const limitMessage = "";
-        addedCount < result.questions.length
-          ? ` ${result.questions.length - addedCount} question(s) were not added because a quiz supports up to 30.`
-          : "";
-      setStatus(
+  ? ` Check the correct answer for ${result.unansweredQuestionCount} question(s).`
+  : " Review the detected correct answers.";
+
+setStatus(
   `Added ${addedCount} question(s) to the editor.${skippedMessage}${answerMessage}`,
 );
-      ;
     } catch (caught) {
       setError(
         caught instanceof Error
@@ -835,18 +829,16 @@ export function CreateQuizForm({
                 </div>
               </fieldset>
             ))}
-            {questions.length < 30 ? (
-              <button
-                type="button"
-                onClick={() => {
-                  if (hasAiGeneratedQuestions) setReviewedAiQuestions(false);
-                  setQuestions((current) => [...current, newQuestion()]);
-                }}
-                className="rounded-lg border border-slate-300 px-3 py-2 text-sm font-semibold text-slate-700 hover:bg-slate-50"
-              >
-                Add question
-              </button>
-            ) : null}
+            <button
+  type="button"
+  onClick={() => {
+    if (hasAiGeneratedQuestions) setReviewedAiQuestions(false);
+    setQuestions((current) => [...current, newQuestion()]);
+  }}
+  className="rounded-lg border border-slate-300 px-3 py-2 text-sm font-semibold text-slate-700 hover:bg-slate-50"
+>
+  Add question
+</button>
           </div>
           {hasAiGeneratedQuestions ? (
             <label className="flex items-start gap-3 rounded-lg border border-amber-200 bg-amber-50 p-4 text-sm leading-6 text-amber-950">
@@ -1056,21 +1048,16 @@ export function StartQuizButton({
   quizId,
   webcamProctoringEnabled = false,
   defaultWebcamConsent = false,
+  hasActiveAttempt = false,
 }: {
   quizId: string;
   webcamProctoringEnabled?: boolean;
   defaultWebcamConsent?: boolean;
+  hasActiveAttempt?: boolean;
 }) {
+  // The server action opens the attempt and redirects in the same round trip,
+  // so the button stays in its pending state until the attempt page appears.
   const [state, formAction, isPending] = useActionState(startQuiz, {});
-  const router = useRouter();
-  const navigatedSession = useRef<string | null>(null);
-
-  useEffect(() => {
-    if (state.sessionId && navigatedSession.current !== state.sessionId) {
-      navigatedSession.current = state.sessionId;
-      router.push(`/quizzes/attempt/${state.sessionId}`);
-    }
-  }, [router, state.sessionId]);
 
   return (
     <div className="mt-4">
@@ -1106,248 +1093,19 @@ export function StartQuizButton({
           disabled={isPending}
           className="rounded-lg bg-[#006b3f] px-4 py-2.5 text-sm font-semibold text-white hover:bg-[#005531] disabled:opacity-60"
         >
-          {isPending ? "Opening..." : "Start / resume quiz"}
+          {isPending
+            ? hasActiveAttempt
+              ? "Opening quiz..."
+              : "Starting quiz..."
+            : hasActiveAttempt
+              ? "Continue quiz"
+              : "Start quiz"}
         </button>
       </form>
       <div className="mt-2">
         <ActionMessage state={state} />
       </div>
     </div>
-  );
-}
-
-export function QuizAnswerForm({
-  sessionId,
-  questionIndex,
-  question,
-  deadline,
-  durationSeconds,
-}: {
-  sessionId: string;
-  questionIndex: number;
-  question: {
-    prompt: string;
-    type: string;
-    options: Array<{ id: string; text: string }>;
-  };
-  deadline: string;
-  durationSeconds: number;
-}) {
-  const [state, formAction, isPending] = useActionState(submitQuizAnswer, {});
-  const router = useRouter();
-  const [selectedIds, setSelectedIds] = useState<string[]>([]);
-  const [answerText, setAnswerText] = useState("");
-  const [videoReady, setVideoReady] = useState(false);
-  const formRef = useRef<HTMLFormElement>(null);
-  const expirySubmitted = useRef(false);
-  const onVideoReadyChange = useCallback((ready: boolean) => {
-    setVideoReady(ready);
-  }, []);
-
-  const [remainingSeconds, setRemainingSeconds] = useState(durationSeconds);
-
-  useEffect(() => {
-    const updateCountdown = () => {
-      const remaining = Math.max(
-        0,
-        Math.ceil((new Date(deadline).getTime() - Date.now()) / 1000),
-      );
-
-      setRemainingSeconds(remaining);
-
-      if (
-        remaining === 0 &&
-        !expirySubmitted.current &&
-        !state.success &&
-        !isPending
-      ) {
-        expirySubmitted.current = true;
-        formRef.current?.requestSubmit();
-      }
-    };
-
-    // Calculate the actual time after the component mounts.
-    updateCountdown();
-
-    const timer = window.setInterval(updateCountdown, 250);
-
-    return () => window.clearInterval(timer);
-  }, [deadline, isPending, state.success]);
-
-  useEffect(() => {
-    if (!state.success) return;
-
-    const refresh = window.setTimeout(() => router.refresh(), 1000);
-
-    return () => window.clearTimeout(refresh);
-  }, [router, state.success]);
-
-
-  return (
-    <form ref={formRef} action={formAction} className="mt-7 space-y-6">
-      <input type="hidden" name="sessionId" value={sessionId} />
-      <input type="hidden" name="questionIndex" value={questionIndex} />
-      <input type="hidden" name="optionIds" value={JSON.stringify(selectedIds)} />
-      <input type="hidden" name="answerText" value={answerText} />
-      <div className="flex items-center justify-between gap-4">
-        <p className="text-sm font-medium text-white/75">
-          {question.type === "SHORT_ANSWER"
-            ? "Write your answer"
-            : question.type === "VIDEO_ANSWER"
-              ? "Record your answer"
-              : "Choose your answer"}
-        </p>
-        <p
-          aria-live="off"
-          className={`rounded-full border px-4 py-2 text-sm font-bold tabular-nums ${
-            remainingSeconds <= 10
-              ? "border-rose-300/50 bg-rose-400/15 text-rose-100"
-              : "border-white/15 bg-white/10 text-white"
-          }`}
-        >
-          {Math.floor(remainingSeconds / 60)}:{String(remainingSeconds % 60).padStart(2, "0")}
-        </p>
-      </div>
-      <div
-        className="h-2 overflow-hidden rounded-full bg-white/15"
-        role="progressbar"
-        aria-label="Time remaining"
-        aria-valuemin={0}
-        aria-valuemax={durationSeconds}
-        aria-valuenow={Math.min(remainingSeconds, durationSeconds)}
-      >
-        <div
-          className={`h-full rounded-full transition-[width] duration-300 ${
-            remainingSeconds <= 10 ? "bg-rose-400" : "bg-[#d6ad2b]"
-          }`}
-          style={{
-            width: `${Math.min(100, (remainingSeconds / durationSeconds) * 100)}%`,
-          }}
-        />
-      </div>
-      {question.type === "VIDEO_ANSWER" ? (
-        <VideoAnswerRecorder
-          sessionId={sessionId}
-          questionIndex={questionIndex}
-          maxDurationSeconds={durationSeconds}
-          onReadyChange={onVideoReadyChange}
-        />
-      ) : (
-        <fieldset
-          disabled={isPending || Boolean(state.success)}
-          className={question.type === "SHORT_ANSWER" ? "space-y-3" : "grid gap-3 sm:grid-cols-2"}
-        >
-          <legend className="sr-only">
-            {question.type === "SHORT_ANSWER" ? "Write your answer" : "Answer options"}
-          </legend>
-          {question.type === "SHORT_ANSWER" ? (
-            <>
-              <label htmlFor={`theory-answer-${questionIndex}`} className="block text-sm font-medium text-white/85">
-                Write your answer. Your lecturer will review and grade it.
-              </label>
-              <textarea
-                id={`theory-answer-${questionIndex}`}
-                value={answerText}
-                onChange={(event) => setAnswerText(event.target.value)}
-                maxLength={5000}
-                rows={6}
-                aria-required="true"
-                placeholder="Enter your answer..."
-                className="w-full rounded-xl border border-slate-200 bg-white px-4 py-3 text-sm text-slate-900 outline-none focus:ring-4 focus:ring-white/40"
-              />
-            </>
-          ) : question.options.map((option, index) => {
-              const colors = [
-                "from-rose-500 to-rose-600 hover:from-rose-400 hover:to-rose-500",
-                "from-[#006b3f] to-[#004b2b] hover:from-[#005531] hover:to-[#00381f]",
-                "from-amber-400 to-orange-500 hover:from-amber-300 hover:to-orange-400",
-                "from-emerald-500 to-green-600 hover:from-emerald-400 hover:to-green-500",
-              ];
-              const selected = selectedIds.includes(option.id);
-              return (
-                <label
-                  key={option.id}
-                  className={`group relative flex min-h-24 cursor-pointer items-center gap-4 overflow-hidden rounded-2xl bg-gradient-to-br p-5 text-left text-white shadow-lg transition duration-200 hover:-translate-y-0.5 hover:shadow-xl focus-within:ring-4 focus-within:ring-white/60 ${
-                    colors[index % colors.length]
-                  } ${selected ? "ring-4 ring-white ring-offset-2 ring-offset-[#00381f]" : ""} ${
-                    state.success ? "cursor-default opacity-70" : ""
-                  }`}
-                >
-                  <input
-                    type={question.type === "MULTIPLE_SELECT" ? "checkbox" : "radio"}
-                    name={`answer-${questionIndex}`}
-                    checked={selectedIds.includes(option.id)}
-                    onChange={(event) => {
-                      if (question.type === "MULTIPLE_SELECT") {
-                        setSelectedIds((ids) =>
-                          event.target.checked
-                            ? [...ids, option.id]
-                            : ids.filter((id) => id !== option.id),
-                        );
-                      } else {
-                        setSelectedIds([option.id]);
-                      }
-                    }}
-                    className="sr-only"
-                  />
-                  <span
-                    aria-hidden="true"
-                    className="flex size-10 shrink-0 items-center justify-center rounded-xl bg-black/15 text-sm font-black"
-                  >
-                    {String.fromCharCode(65 + index)}
-                  </span>
-                  <span className="text-base font-bold leading-6 sm:text-lg">
-                    {option.text}
-                  </span>
-                </label>
-              );
-            })}
-        </fieldset>
-      )}
-      {state.success ? (
-        <div
-          role="status"
-          aria-live="polite"
-          className={`rounded-2xl border px-5 py-4 text-center ${
-            state.timedOut
-              ? "border-amber-200/30 bg-amber-300/10 text-amber-100"
-              : "border-white/15 bg-white/10 text-white"
-          }`}
-        >
-          <p className="text-lg font-extrabold">
-            {state.timedOut
-              ? "Time is up."
-              : "Answer locked."}
-          </p>
-          <p className="mt-1 text-sm">
-            {state.isComplete
-              ? "Your quiz is complete. Loading your results…"
-              : "Moving to the next question…"}
-          </p>
-        </div>
-      ) : (
-        <>
-          <ActionMessage state={state} />
-          <button
-            type="submit"
-            disabled={
-              isPending ||
-              remainingSeconds === 0 ||
-              (question.type === "VIDEO_ANSWER" && !videoReady)
-            }
-            className="w-full rounded-xl bg-white px-5 py-4 text-base font-extrabold text-[#142044] shadow-lg transition hover:bg-blue-50 disabled:cursor-not-allowed disabled:opacity-60 sm:w-auto sm:min-w-48"
-          >
-            {isPending
-              ? "Submitting..."
-              : question.type === "SHORT_ANSWER"
-                ? "Submit answer"
-                : question.type === "VIDEO_ANSWER"
-                  ? "Submit video answer"
-                  : "Lock in answer"}
-          </button>
-        </>
-      )}
-    </form>
   );
 }
 
