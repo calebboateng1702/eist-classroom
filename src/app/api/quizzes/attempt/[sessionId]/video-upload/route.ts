@@ -101,18 +101,26 @@ export async function POST(request: Request, { params }: RouteContext) {
         ? "mov"
         : "mp4";
 
+  const previousStorageKey = attempt.videoStorageKey;
+  let newStorageKey: string | null = null;
+
   try {
-    if (attempt.videoStorageKey) {
-      await deletePrivateDocument(attempt.videoStorageKey);
-    }
+    // Prepare the replacement before touching the existing video.
     const upload = await createPrivateUploadUrl(
       `quiz-videos/${session.id}/${attempt.id}`,
       `answer.${extension}`,
     );
+
+    newStorageKey = upload.key;
+    const now = new Date();
+
+    // Only replace the exact version we inspected.
     const updated = await prisma.quizQuestionAttempt.updateMany({
       where: {
         id: attempt.id,
         submittedAt: null,
+        videoStorageKey: previousStorageKey,
+        deadlineAt: { gt: now },
         quizSession: {
           userId: user.id,
           status: "IN_PROGRESS",
@@ -125,19 +133,50 @@ export async function POST(request: Request, { params }: RouteContext) {
         videoContentType: contentType,
         videoSizeBytes: null,
         videoUploadedAt: null,
-        videoExpiresAt: addQuizMediaRetentionDays(new Date()),
+        videoExpiresAt: addQuizMediaRetentionDays(now),
       },
     });
+
     if (updated.count !== 1) {
-      await deletePrivateDocument(upload.key);
-      return responseError("This quiz question is no longer active.", 409);
+      try {
+        await deletePrivateDocument(upload.key);
+      } catch (cleanupError) {
+        console.error("Unused replacement video could not be removed:", cleanupError);
+      }
+
+      return responseError(
+        "This quiz question is no longer active. Refresh and retry.",
+        409,
+      );
     }
+
+    // The database now points to the replacement.
+    // Remove the previous file only after that succeeds.
+    if (previousStorageKey && previousStorageKey !== upload.key) {
+      try {
+        await deletePrivateDocument(previousStorageKey);
+      } catch (cleanupError) {
+        console.error("Previous quiz video could not be removed:", cleanupError);
+      }
+    }
+
     return NextResponse.json(
       { signedUrl: upload.signedUrl, contentType },
       { headers: { "Cache-Control": "private, no-store" } },
     );
   } catch (error) {
+    if (newStorageKey) {
+      try {
+        await deletePrivateDocument(newStorageKey);
+      } catch (cleanupError) {
+        console.error("Failed replacement upload cleanup:", cleanupError);
+      }
+    }
+
     console.error("Quiz video upload could not be prepared:", error);
-    return responseError("A secure video upload could not be prepared.", 503);
+    return responseError(
+      "A secure video upload could not be prepared.",
+      503,
+    );
   }
 }

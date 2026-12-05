@@ -14,7 +14,9 @@ import { isSameOriginRequest } from "@/lib/quiz-media-access";
 import { prisma } from "@/lib/prisma";
 
 type RouteContext = { params: Promise<{ sessionId: string }> };
-const confirmSchema = z.object({ questionIndex: z.number().int().nonnegative() });
+const confirmSchema = z.object({
+  questionIndex: z.number().int().nonnegative(),
+});
 
 function responseError(message: string, status: number) {
   return NextResponse.json(
@@ -52,7 +54,10 @@ export async function POST(request: Request, { params }: RouteContext) {
   const user = await getCurrentUser();
   if (!user) return responseError("Sign in to continue.", 401);
   if (!user.permissions.includes("quizzes.take.own")) {
-    return responseError("You do not have permission to submit quiz answers.", 403);
+    return responseError(
+      "You do not have permission to submit quiz answers.",
+      403,
+    );
   }
   const { sessionId } = await params;
   if (!/^[0-9a-f-]{36}$/i.test(sessionId)) {
@@ -60,7 +65,8 @@ export async function POST(request: Request, { params }: RouteContext) {
   }
   const body = await request.json().catch(() => null);
   const parsed = confirmSchema.safeParse(body);
-  if (!parsed.success) return responseError("The quiz question is invalid.", 400);
+  if (!parsed.success)
+    return responseError("The quiz question is invalid.", 400);
 
   const session = await prisma.quizSession.findFirst({
     where: { id: sessionId, userId: user.id, status: "IN_PROGRESS" },
@@ -82,6 +88,7 @@ export async function POST(request: Request, { params }: RouteContext) {
     select: {
       id: true,
       submittedAt: true,
+      deadlineAt: true,
       videoStorageKey: true,
       videoContentType: true,
       videoUploadedAt: true,
@@ -97,6 +104,7 @@ export async function POST(request: Request, { params }: RouteContext) {
   ) {
     return responseError("The video upload is unavailable.", 409);
   }
+
   if (attempt.videoUploadedAt) {
     return NextResponse.json(
       { uploaded: true },
@@ -104,6 +112,9 @@ export async function POST(request: Request, { params }: RouteContext) {
     );
   }
 
+  if (attempt.deadlineAt <= new Date()) {
+    return responseError("The video upload deadline has passed.", 409);
+  }
   let metadata: Awaited<ReturnType<typeof inspectPrivateDocument>>;
   try {
     metadata = await inspectPrivateDocument(attempt.videoStorageKey);
@@ -116,19 +127,24 @@ export async function POST(request: Request, { params }: RouteContext) {
     metadata.fileSize > 0 &&
     metadata.fileSize <= MAX_VIDEO_ANSWER_BYTES &&
     isSupportedVideoContentType(metadata.contentType) &&
-    metadata.contentType.split(";")[0].trim().toLowerCase() === attempt.videoContentType &&
+    metadata.contentType.split(";")[0].trim().toLowerCase() ===
+      attempt.videoContentType &&
     hasSupportedVideoSignature(attempt.videoContentType, metadata.header);
   if (!validUpload || !metadata) {
     await clearFailedUpload(attempt.id, attempt.videoStorageKey);
-    return responseError("The video must be a supported format and 10 MB or smaller.", 400);
+    return responseError(
+      "The video must be a supported format and 10 MB or smaller.",
+      400,
+    );
   }
-
+  const confirmedAt = new Date();
   const updated = await prisma.quizQuestionAttempt.updateMany({
     where: {
       id: attempt.id,
       submittedAt: null,
       videoStorageKey: attempt.videoStorageKey,
       videoUploadedAt: null,
+      deadlineAt: { gt: confirmedAt },
       quizSession: {
         userId: user.id,
         status: "IN_PROGRESS",
@@ -137,7 +153,7 @@ export async function POST(request: Request, { params }: RouteContext) {
     },
     data: {
       videoSizeBytes: metadata.fileSize,
-      videoUploadedAt: new Date(),
+      videoUploadedAt: confirmedAt,
     },
   });
   if (updated.count !== 1) {

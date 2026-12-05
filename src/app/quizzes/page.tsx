@@ -11,6 +11,11 @@ import {
 } from "@/app/quizzes/forms";
 import { getCurrentUser } from "@/lib/current-user";
 import { isAiSupportedMaterial } from "@/lib/course-material-ai";
+import {
+  INTEGRITY_EVENT_TYPES,
+  TIER_LABELS,
+  summarizeIntegrity,
+} from "@/lib/quiz-integrity";
 import { readProctoringFlags } from "@/lib/quiz-proctoring";
 import { prisma } from "@/lib/prisma";
 import { WorkspaceHeader as WorkspaceNavigationHeader } from "@/app/workspace-header";
@@ -274,6 +279,41 @@ async function StaffQuizzes({
     events.push(event);
     webcamUnavailableBySession.set(event.quizSessionId, events);
   }
+  const integrityEvents = attemptIds.length
+    ? await prisma.quizEvent.findMany({
+        where: {
+          quizSessionId: { in: attemptIds },
+          eventType: { in: [...INTEGRITY_EVENT_TYPES] },
+        },
+        select: { quizSessionId: true, eventType: true, details: true },
+        take: 5000,
+      })
+    : [];
+  const integrityBySession = new Map<
+    string,
+    ReturnType<typeof summarizeIntegrity> & { ipAddress: string | null }
+  >();
+  for (const attemptId of attemptIds) {
+    const events = integrityEvents.filter((event) => event.quizSessionId === attemptId);
+    if (!events.length) continue;
+    const started = events.find((event) => event.eventType === "MONITOR_STARTED");
+    const startedDetails =
+      started?.details && typeof started.details === "object" && !Array.isArray(started.details)
+        ? (started.details as { ipAddress?: unknown })
+        : null;
+    const flaggedSnapshots = (snapshotsBySession.get(attemptId) ?? []).filter((snapshot) => {
+      const flags = readProctoringFlags(snapshot.flags);
+      return flags ? Object.values(flags).some(Boolean) : false;
+    }).length;
+    integrityBySession.set(attemptId, {
+      ...summarizeIntegrity({
+        eventTypes: events.map((event) => event.eventType),
+        flaggedSnapshots,
+      }),
+      ipAddress:
+        typeof startedDetails?.ipAddress === "string" ? startedDetails.ipAddress : null,
+    });
+  }
   return (
     <main className="workspace-page mx-auto min-h-screen max-w-6xl px-5 py-8 text-slate-900 sm:px-8 sm:py-10">
       <WorkspaceHeader subtitle="Quiz management" />
@@ -429,6 +469,32 @@ async function StaffQuizzes({
                                 />
                               ) : null;
                             })}
+                            {integrityBySession.get(attempt.id) ? (
+                              <section className="rounded-lg border border-slate-200 bg-slate-50 p-4">
+                                <h4 className="text-sm font-semibold text-slate-900">
+                                  Integrity review:{" "}
+                                  {TIER_LABELS[integrityBySession.get(attempt.id)!.tier]}
+                                </h4>
+                                <p className="mt-1 text-xs leading-5 text-slate-600">
+                                  Advisory signals for human review. They never change
+                                  grades automatically.
+                                </p>
+                                <ul className="mt-2 list-inside list-disc text-xs text-slate-700">
+                                  {integrityBySession.get(attempt.id)!.reasons.map((reason) => (
+                                    <li key={reason}>{reason}</li>
+                                  ))}
+                                  {integrityBySession.get(attempt.id)!.reasons.length === 0 ? (
+                                    <li>No significant flags.</li>
+                                  ) : null}
+                                </ul>
+                                {integrityBySession.get(attempt.id)!.ipAddress ? (
+                                  <p className="mt-2 text-xs text-slate-500">
+                                    Network address at start:{" "}
+                                    {integrityBySession.get(attempt.id)!.ipAddress}
+                                  </p>
+                                ) : null}
+                              </section>
+                            ) : null}
                             {(snapshotsBySession.get(attempt.id)?.length ||
                               webcamUnavailableBySession.get(attempt.id)?.length) ? (
                               <section className="rounded-lg border border-amber-200 bg-amber-50 p-4">

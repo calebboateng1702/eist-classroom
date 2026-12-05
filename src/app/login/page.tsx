@@ -4,7 +4,11 @@ import { BookOpenCheck, GraduationCap } from "lucide-react";
 import { LoginForm } from "@/app/login/login-form";
 import { getCurrentUser } from "@/lib/current-user";
 
-export default function LoginPage() {
+type LoginPageProps = {
+  searchParams: Promise<{ reason?: string | string[] }>;
+};
+
+export default function LoginPage(props: LoginPageProps) {
   return (
     <Suspense
       fallback={
@@ -13,12 +17,19 @@ export default function LoginPage() {
         </main>
       }
     >
-      <LoginPageContent />
+      <LoginPageContent {...props} />
     </Suspense>
   );
 }
 
-async function LoginPageContent() {
+async function LoginPageContent({ searchParams }: LoginPageProps) {
+  const { reason } = await searchParams;
+  const notice =
+    reason === "idle"
+      ? "You were signed out after a period of inactivity. Sign in to continue."
+      : reason === "session-ended"
+        ? "You were signed out because this account was signed in elsewhere, or your session ended."
+        : null;
   if (await getCurrentUser()) {
     redirect("/");
   }
@@ -66,6 +77,14 @@ async function LoginPageContent() {
                 Sign in to continue to your classroom
               </h2>
             </div>
+            {notice ? (
+              <p
+                role="status"
+                className="mb-5 rounded-lg bg-amber-50 px-3.5 py-3 text-sm text-amber-900"
+              >
+                {notice}
+              </p>
+            ) : null}
             <LoginForm />
             <p className="mt-8 text-center text-xs leading-5 text-slate-500">
               Accounts are provided by your EIST administrator. Public

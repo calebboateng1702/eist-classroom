@@ -195,16 +195,12 @@ function QuizPdfImport({
         ? ` ${result.skippedQuestionCount} incomplete question(s) were skipped.`
         : "";
       const answerMessage = result.unansweredQuestionCount
-        ? ` Check the correct answer for ${result.unansweredQuestionCount} question(s).`
-        : " Review the detected correct answers.";
-      const limitMessage = "";
-        addedCount < result.questions.length
-          ? ` ${result.questions.length - addedCount} question(s) were not added because a quiz supports up to 30.`
-          : "";
-      setStatus(
+  ? ` Check the correct answer for ${result.unansweredQuestionCount} question(s).`
+  : " Review the detected correct answers.";
+
+setStatus(
   `Added ${addedCount} question(s) to the editor.${skippedMessage}${answerMessage}`,
 );
-      ;
     } catch (caught) {
       setError(
         caught instanceof Error
@@ -835,18 +831,16 @@ export function CreateQuizForm({
                 </div>
               </fieldset>
             ))}
-            {questions.length < 30 ? (
-              <button
-                type="button"
-                onClick={() => {
-                  if (hasAiGeneratedQuestions) setReviewedAiQuestions(false);
-                  setQuestions((current) => [...current, newQuestion()]);
-                }}
-                className="rounded-lg border border-slate-300 px-3 py-2 text-sm font-semibold text-slate-700 hover:bg-slate-50"
-              >
-                Add question
-              </button>
-            ) : null}
+            <button
+  type="button"
+  onClick={() => {
+    if (hasAiGeneratedQuestions) setReviewedAiQuestions(false);
+    setQuestions((current) => [...current, newQuestion()]);
+  }}
+  className="rounded-lg border border-slate-300 px-3 py-2 text-sm font-semibold text-slate-700 hover:bg-slate-50"
+>
+  Add question
+</button>
           </div>
           {hasAiGeneratedQuestions ? (
             <label className="flex items-start gap-3 rounded-lg border border-amber-200 bg-amber-50 p-4 text-sm leading-6 text-amber-950">
