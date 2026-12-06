@@ -3,6 +3,7 @@ import { connection } from "next/server";
 import type { ReactNode } from "react";
 import "./globals.css";
 import { SessionTimeout } from "@/app/session-timeout";
+import { SpeedInsights } from "@vercel/speed-insights/next";
 
 export const metadata: Metadata = {
   title: {
@@ -23,6 +24,7 @@ export default async function RootLayout({ children }: { children: ReactNode }) 
      <body className="min-h-full">
   {children}
   <SessionTimeout />
+  <SpeedInsights />
 </body>
     </html>
   );
