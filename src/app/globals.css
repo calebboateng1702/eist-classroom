@@ -588,3 +588,47 @@ body {
   font-size: 0.6875rem;
   font-weight: 600;
 }
+
+/* ------------------------------------------------------- mobile overflow */
+
+html,
+body {
+  width: 100%;
+  max-width: 100%;
+  overflow-x: clip;
+}
+
+.workspace-page {
+  width: 100%;
+  min-width: 0;
+  overflow-x: clip;
+}
+
+.workspace-page > *,
+.workspace-page section,
+.workspace-page article,
+.workspace-page form,
+.workspace-page label {
+  min-width: 0;
+}
+
+.workspace-page input:not([type="checkbox"]):not([type="radio"]),
+.workspace-page select,
+.workspace-page textarea {
+  width: 100%;
+  min-width: 0;
+  max-width: 100%;
+}
+
+.app-topbar {
+  width: 100%;
+  min-width: 0;
+  max-width: 100%;
+}
+
+.app-topbar > *,
+.app-topbar-actions,
+.app-user {
+  min-width: 0;
+}
+
