@@ -80,7 +80,8 @@ async function StaffQuizzes({
   searchParams: { quiz?: string; page?: string; q?: string; status?: string };
 }) {
   const PAGE_SIZE = 25;
-  const selectedQuizId = searchParams.quiz?.trim() ?? "";
+  const requestedQuizId = searchParams.quiz?.trim() ?? "";
+  const selectedQuizId = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(requestedQuizId) ? requestedQuizId : "";
   const parsedPage = Number.parseInt(searchParams.page ?? "1", 10);
   const page = Number.isFinite(parsedPage) ? Math.max(1, parsedPage) : 1;
   const search = (searchParams.q ?? "").trim().slice(0, 80);
@@ -143,7 +144,6 @@ async function StaffQuizzes({
     ? await prisma.quiz.findMany({
         where: {
           courseOfferingId: { in: offerings.map(({ id }) => id) },
-          ...(selectedQuizId ? { id: selectedQuizId } : {}),
         },
         select: {
           id: true,
@@ -182,7 +182,7 @@ async function StaffQuizzes({
           },
           _count: { select: { attempts: true } },
           attempts: {
-            where: selectedQuizId ? attemptWhere : { id: "__skip_attempts__" },
+            where: selectedQuizId ? attemptWhere : undefined,
             select: {
               id: true,
               status: true,
