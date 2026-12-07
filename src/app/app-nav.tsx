@@ -2,6 +2,7 @@
 
 import { useEffect, useRef, useState } from "react";
 import Link from "next/link";
+import { createPortal } from "react-dom";
 import { usePathname } from "next/navigation";
 import {
   BarChart3,
@@ -125,17 +126,26 @@ export function SidebarNav(props: { items: NavEntry[]; groups: NavGroup[]; unrea
 
 export function MobileNav(props: { items: NavEntry[]; groups: NavGroup[]; unread: number }) {
   const [open, setOpen] = useState(false);
+  const [mounted, setMounted] = useState(false);
+
+  useEffect(() => {
+    setMounted(true);
+  }, []);
 
   useEffect(() => {
     if (!open) return;
+
+    const previousOverflow = document.body.style.overflow;
     const onKey = (event: KeyboardEvent) => {
       if (event.key === "Escape") setOpen(false);
     };
+
     document.addEventListener("keydown", onKey);
     document.body.style.overflow = "hidden";
+
     return () => {
       document.removeEventListener("keydown", onKey);
-      document.body.style.overflow = "";
+      document.body.style.overflow = previousOverflow;
     };
   }, [open]);
 
@@ -145,38 +155,48 @@ export function MobileNav(props: { items: NavEntry[]; groups: NavGroup[]; unread
         type="button"
         className="app-icon-button app-mobile-only"
         aria-label="Open navigation menu"
+        aria-controls="eist-mobile-navigation"
         aria-expanded={open}
         onClick={() => setOpen(true)}
       >
         <Menu size={20} aria-hidden="true" />
       </button>
-      {open ? (
-        <div className="app-drawer" role="dialog" aria-modal="true" aria-label="Navigation">
-          <button
-            type="button"
-            className="app-drawer-backdrop"
-            aria-label="Close navigation menu"
-            onClick={() => setOpen(false)}
-          />
-          <div className="app-drawer-panel">
-            <div className="app-brand">
-              <span className="app-brand-mark">
-                <GraduationCap size={20} strokeWidth={1.9} aria-hidden="true" />
-              </span>
-              <span className="app-brand-name">EIST Classroom</span>
+      {mounted && open
+        ? createPortal(
+            <div
+              id="eist-mobile-navigation"
+              className="app-drawer"
+              role="dialog"
+              aria-modal="true"
+              aria-label="Navigation"
+            >
               <button
                 type="button"
-                className="app-icon-button app-drawer-close"
+                className="app-drawer-backdrop"
                 aria-label="Close navigation menu"
                 onClick={() => setOpen(false)}
-              >
-                <X size={18} aria-hidden="true" />
-              </button>
-            </div>
-            <NavList {...props} onNavigate={() => setOpen(false)} />
-          </div>
-        </div>
-      ) : null}
+              />
+              <div className="app-drawer-panel">
+                <div className="app-brand">
+                  <span className="app-brand-mark">
+                    <GraduationCap size={20} strokeWidth={1.9} aria-hidden="true" />
+                  </span>
+                  <span className="app-brand-name">EIST Classroom</span>
+                  <button
+                    type="button"
+                    className="app-icon-button app-drawer-close"
+                    aria-label="Close navigation menu"
+                    onClick={() => setOpen(false)}
+                  >
+                    <X size={18} aria-hidden="true" />
+                  </button>
+                </div>
+                <NavList {...props} onNavigate={() => setOpen(false)} />
+              </div>
+            </div>,
+            document.body,
+          )
+        : null}
     </>
   );
 }
