@@ -10,6 +10,7 @@ import {
 import { getCurrentUser } from "@/lib/current-user";
 import { prisma } from "@/lib/prisma";
 import { WorkspaceHeader } from "@/app/workspace-header";
+import { PageSkeleton } from "@/components/ui/workspace-skeleton";
 
 export default function UserManagementPage() {
   return (
@@ -179,12 +180,7 @@ async function UserManagementContent() {
 }
 
 function UserManagementLoading() {
-  return (
-    <main className="mx-auto max-w-5xl px-5 py-10" aria-busy="true">
-      <div className="h-5 w-48 animate-pulse rounded bg-slate-200" />
-      <div className="mt-8 h-64 animate-pulse rounded-xl bg-slate-100" />
-    </main>
-  );
+  return <PageSkeleton rows={6} />;
 }
 
 function formatDate(value: Date) {
