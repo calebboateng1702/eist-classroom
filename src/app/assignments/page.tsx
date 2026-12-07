@@ -234,17 +234,32 @@ async function StaffAssignments({
                       </p>
                     ) : null}
                   </div>
-                  <div className="mt-4 whitespace-pre-wrap rounded-lg bg-slate-50 p-4 text-sm leading-6 text-slate-700">
-                    {assignment.instructions}
-                  </div>
+                  <details className="mt-4 rounded-lg border border-slate-200 bg-slate-50">
+                    <summary className="flex cursor-pointer list-none items-center justify-between gap-3 px-4 py-3 text-sm font-semibold text-slate-700 [&::-webkit-details-marker]:hidden">
+                      <span>Assignment instructions</span>
+                      <span className="text-xs font-medium text-[#006b3f]">View full brief</span>
+                    </summary>
+                    <div className="border-t border-slate-200 px-4 py-3">
+                      <p className="whitespace-pre-wrap text-sm leading-6 text-slate-700">
+                        {assignment.instructions}
+                      </p>
+                    </div>
+                  </details>
                   {!assignment.publishedAt ? (
-                    <PublishAssignmentButton assignmentId={assignment.id} />
+                    <div className="mt-4">
+                      <PublishAssignmentButton assignmentId={assignment.id} />
+                    </div>
                   ) : null}
                   {assignment.publishedAt ? (
-                    <div className="mt-5 border-t border-slate-100 pt-4">
-                      <h3 className="text-sm font-semibold">Student work</h3>
+                    <details className="mt-5 border-t border-slate-100 pt-4">
+                      <summary className="flex cursor-pointer list-none items-center justify-between gap-3 py-1 text-sm font-semibold text-slate-800 [&::-webkit-details-marker]:hidden">
+                        <span>Student work</span>
+                        <span className="rounded-full bg-[var(--brand-tint)] px-2.5 py-1 text-xs font-semibold text-[var(--brand-deep)]">
+                          {assignment.submissions.length} {assignment.submissions.length === 1 ? "submission" : "submissions"}
+                        </span>
+                      </summary>
                       {assignment.submissions.length ? (
-                        <div className="mt-3 space-y-4">
+                        <div className="mt-3 space-y-3">
                           {assignment.submissions.map((submission) => {
                             const latestFeedback = submission.feedback[0];
                             return (
@@ -294,11 +309,11 @@ async function StaffAssignments({
                           ) : null}
                         </div>
                       ) : (
-                        <p className="mt-2 text-sm text-slate-500">
+                        <p className="mt-3 rounded-lg bg-slate-50 px-4 py-3 text-sm text-slate-500">
                           No submissions have been received.
                         </p>
                       )}
-                    </div>
+                    </details>
                   ) : null}
                 </article>
               ))}
