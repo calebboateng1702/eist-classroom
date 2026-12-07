@@ -1,12 +1,10 @@
 import Link from "next/link";
-import Image from "next/image";
 import { redirect } from "next/navigation";
 import { Suspense, type ReactNode } from "react";
 import {
   CreateQuizForm,
   GradeShortAnswerForm,
   PublishQuizButton,
-  ProctoringSnapshotReviewForm,
   StartQuizButton,
 } from "@/app/quizzes/forms";
 import { getCurrentUser } from "@/lib/current-user";
@@ -16,10 +14,10 @@ import {
   TIER_LABELS,
   summarizeIntegrity,
 } from "@/lib/quiz-integrity";
-import { readProctoringFlags } from "@/lib/quiz-proctoring";
 import { prisma } from "@/lib/prisma";
 import { WorkspaceHeader as WorkspaceNavigationHeader } from "@/app/workspace-header";
 import { PageSkeleton } from "@/components/ui/workspace-skeleton";
+import { LazyProctoringReviewPanel } from "@/app/quizzes/proctoring-review-panel";
 
 export default function QuizzesPage({ searchParams }: { searchParams: Promise<{ quiz?: string; page?: string; q?: string; status?: string }> }) {
   return (
@@ -307,40 +305,23 @@ async function StaffQuizzes({
     answers.push(answer);
     manualAnswersBySession.set(answer.quizSessionId, answers);
   }
-  const proctoringSnapshots = attemptIds.length
-    ? await prisma.quizProctoringSnapshot.findMany({
+  // Only fetch aggregate counts during the initial render. Snapshot metadata and images
+  // are deferred until a reviewer opens the relevant integrity panel.
+  const flaggedSnapshotGroups = attemptIds.length
+    ? await prisma.quizProctoringSnapshot.groupBy({
+        by: ["quizSessionId"],
         where: {
           quizSessionId: { in: attemptIds },
           expiresAt: { gt: new Date() },
           quizSession: { status: { not: "IN_PROGRESS" } },
-          OR: [
-            { hasFlags: true },
-            { analysisStatus: { in: ["PENDING", "FAILED"] } },
-          ],
+          hasFlags: true,
         },
-        select: {
-          id: true,
-          quizSessionId: true,
-          capturedAt: true,
-          analysisStatus: true,
-          flags: true,
-          reviewedAt: true,
-          reviewOutcome: true,
-          reviewNote: true,
-          reviewedBy: {
-            select: { firstName: true, lastName: true },
-          },
-        },
-        orderBy: { capturedAt: "desc" },
-        take: 1000,
+        _count: { _all: true },
       })
     : [];
-  const snapshotsBySession = new Map<string, typeof proctoringSnapshots>();
-  for (const snapshot of proctoringSnapshots) {
-    const snapshots = snapshotsBySession.get(snapshot.quizSessionId) ?? [];
-    snapshots.push(snapshot);
-    snapshotsBySession.set(snapshot.quizSessionId, snapshots);
-  }
+  const flaggedSnapshotCounts = new Map(
+    flaggedSnapshotGroups.map((group) => [group.quizSessionId, group._count._all]),
+  );
   const webcamUnavailableEvents = attemptIds.length
     ? await prisma.quizEvent.findMany({
         where: {
@@ -380,10 +361,7 @@ async function StaffQuizzes({
       started?.details && typeof started.details === "object" && !Array.isArray(started.details)
         ? (started.details as { ipAddress?: unknown })
         : null;
-    const flaggedSnapshots = (snapshotsBySession.get(attemptId) ?? []).filter((snapshot) => {
-      const flags = readProctoringFlags(snapshot.flags);
-      return flags ? Object.values(flags).some(Boolean) : false;
-    }).length;
+    const flaggedSnapshots = flaggedSnapshotCounts.get(attemptId) ?? 0;
     integrityBySession.set(attemptId, {
       ...summarizeIntegrity({
         eventTypes: events.map((event) => event.eventType),
@@ -643,96 +621,14 @@ async function StaffQuizzes({
                                 ) : null}
                               </section>
                             ) : null}
-                            {(snapshotsBySession.get(attempt.id)?.length ||
-                              webcamUnavailableBySession.get(attempt.id)?.length) ? (
-                              <section className="rounded-lg border border-amber-200 bg-amber-50 p-4">
-                                <h4 className="text-sm font-semibold text-amber-950">
-                                  Webcam review signals
-                                </h4>
-                                <p className="mt-1 text-xs leading-5 text-amber-900">
-                                  AI flags are advisory, not proof. Verify each signal
-                                  yourself; webcam availability and these flags never
-                                  change grades automatically. Snapshots are not
-                                  available during an active attempt.
-                                </p>
-                                {snapshotsBySession.get(attempt.id)?.map((snapshot) => {
-                                  const flags = readProctoringFlags(snapshot.flags);
-                                  const flagLabels = [
-                                    ["extraPerson", "Extra person"],
-                                    ["secondDevice", "Second device"],
-                                    ["cameraBlocked", "Camera blocked"],
-                                    ["notInFrame", "No person in frame"],
-                                  ] as const;
-                                  const activeFlags = flags
-                                    ? flagLabels
-                                        .filter(([key]) => flags[key])
-                                        .map(([, label]) => label)
-                                    : [];
-                                  return (
-                                    <article
-                                      key={snapshot.id}
-                                      className="mt-3 rounded-lg border border-amber-200 bg-white p-3"
-                                    >
-                                      <div className="flex flex-col gap-3 sm:flex-row">
-                                        <a
-                                          href={`/api/quizzes/attempt/${attempt.id}/proctoring/${snapshot.id}`}
-                                          target="_blank"
-                                          rel="noreferrer"
-                                          className="block w-full max-w-48"
-                                        >
-                                          <Image
-                                            src={`/api/quizzes/attempt/${attempt.id}/proctoring/${snapshot.id}`}
-                                            alt={`Webcam snapshot captured ${formatDate(snapshot.capturedAt)}`}
-                                            width={192}
-                                            height={108}
-                                            unoptimized
-                                            className="aspect-video w-full rounded-md bg-slate-100 object-cover"
-                                          />
-                                        </a>
-                                        <div className="text-sm">
-                                          <p className="font-medium text-slate-800">
-                                            {formatDate(snapshot.capturedAt)}
-                                          </p>
-                                          <p className="mt-1 text-xs text-slate-600">
-                                            {snapshot.analysisStatus === "PENDING"
-                                              ? "AI analysis pending"
-                                              : snapshot.analysisStatus === "FAILED"
-                                                ? "AI analysis unavailable"
-                                                : activeFlags.length
-                                                  ? `AI signal: ${activeFlags.join(", ")}`
-                                                  : "No AI signals"}
-                                          </p>
-                                          {snapshot.reviewedAt ? (
-                                            <p className="mt-1 text-xs text-slate-500">
-                                              Reviewed
-                                              {snapshot.reviewedBy
-                                                ? ` by ${snapshot.reviewedBy.firstName} ${snapshot.reviewedBy.lastName}`
-                                                : ""}
-                                              {" · "}
-                                              {snapshot.reviewOutcome?.replaceAll("_", " ")}
-                                            </p>
-                                          ) : null}
-                                        </div>
-                                      </div>
-                                      <ProctoringSnapshotReviewForm
-                                        sessionId={attempt.id}
-                                        snapshotId={snapshot.id}
-                                        outcome={snapshot.reviewOutcome}
-                                        note={snapshot.reviewNote ?? ""}
-                                      />
-                                    </article>
-                                  );
-                                })}
-                                {webcamUnavailableBySession.get(attempt.id)?.map((event) => (
-                                  <p
-                                    key={event.id}
-                                    className="mt-3 rounded-lg bg-white p-3 text-sm text-slate-700"
-                                  >
-                                    Webcam unavailable. This event is not used to
-                                    grade the attempt. · {formatDate(event.createdAt)}
-                                  </p>
-                                ))}
-                              </section>
+                            {attempt.webcamConsentGiven ? (
+                              <LazyProctoringReviewPanel
+                                sessionId={attempt.id}
+                                webcamUnavailableEvents={(webcamUnavailableBySession.get(attempt.id) ?? []).map((event) => ({
+                                  id: event.id,
+                                  createdAt: event.createdAt.toISOString(),
+                                }))}
+                              />
                             ) : null}
                           </details>
                         ))}
