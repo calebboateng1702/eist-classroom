@@ -21,10 +21,10 @@ import { prisma } from "@/lib/prisma";
 import { WorkspaceHeader as WorkspaceNavigationHeader } from "@/app/workspace-header";
 import { PageSkeleton } from "@/components/ui/workspace-skeleton";
 
-export default function QuizzesPage() {
+export default function QuizzesPage({ searchParams }: { searchParams: Promise<{ quiz?: string; page?: string; q?: string; status?: string }> }) {
   return (
     <Suspense fallback={<QuizzesLoading />}>
-      <QuizzesContent />
+      <QuizzesContent searchParams={searchParams} />
     </Suspense>
   );
 }
