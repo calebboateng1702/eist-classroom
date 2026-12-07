@@ -505,6 +505,12 @@ async function StaffQuizzes({
                               <button type="submit" className="rounded-lg bg-[#006b3f] px-4 py-2.5 text-sm font-semibold text-white">Apply filters</button>
                             </form>
                             <p className="text-xs text-slate-500">Showing {totalMatchingAttempts ? (safePage - 1) * PAGE_SIZE + 1 : 0}–{Math.min(safePage * PAGE_SIZE, totalMatchingAttempts)} of {totalMatchingAttempts.toLocaleString()} matching attempts</p>
+                            <div className="flex flex-wrap items-center justify-between gap-3">
+                              <p className="text-xs text-slate-500">Export the complete result list for this quiz, including attempts outside the current page.</p>
+                              <a href={"/api/quizzes/" + quiz.id + "/results/export"} className="inline-flex items-center rounded-lg border border-emerald-700 px-3 py-2 text-sm font-semibold text-emerald-800 hover:bg-emerald-50">
+                                Export all results (CSV)
+                              </a>
+                            </div>
                             <div className="grid gap-2 sm:grid-cols-2 xl:grid-cols-4">
                               {[
                                 { label: "All attempts", value: quiz._count.attempts },
