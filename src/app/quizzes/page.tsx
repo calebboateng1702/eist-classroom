@@ -140,6 +140,18 @@ async function StaffQuizzes({
     : new Set<string>();
   const canViewResultsForOffering = (courseOfferingId: string) =>
     viewAllResults || (viewAssignedResults && assignedResultOfferings.has(courseOfferingId));
+  const selectedQuizOffering = selectedQuizId
+    ? await prisma.quiz.findFirst({
+        where: {
+          id: selectedQuizId,
+          courseOfferingId: { in: offerings.map(({ id }) => id) },
+        },
+        select: { courseOfferingId: true },
+      })
+    : null;
+  const shouldLoadAttempts = Boolean(
+    selectedQuizOffering && canViewResultsForOffering(selectedQuizOffering.courseOfferingId),
+  );
   const quizzes = offerings.length
     ? await prisma.quiz.findMany({
         where: {
@@ -182,7 +194,7 @@ async function StaffQuizzes({
           },
           _count: { select: { attempts: true } },
           attempts: {
-            where: selectedQuizId ? { ...attemptWhere, quizId: selectedQuizId } : undefined,
+            where: shouldLoadAttempts ? { ...attemptWhere, quizId: selectedQuizId } : undefined,
             select: {
               id: true,
               status: true,
@@ -208,8 +220,8 @@ async function StaffQuizzes({
               },
             },
             orderBy: { startedAt: "desc" },
-            skip: selectedQuizId ? (page - 1) * PAGE_SIZE : 0,
-            take: selectedQuizId ? PAGE_SIZE : 0,
+            skip: shouldLoadAttempts ? (page - 1) * PAGE_SIZE : 0,
+            take: shouldLoadAttempts ? PAGE_SIZE : 0,
           },
         },
         orderBy: { createdAt: "desc" },
