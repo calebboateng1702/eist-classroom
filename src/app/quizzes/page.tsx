@@ -351,7 +351,7 @@ async function StaffQuizzes({
               { label: "Total quizzes", value: quizzes.length, note: "Across assigned courses" },
               { label: "Published", value: quizzes.filter((quiz) => quiz.status === "PUBLISHED").length, note: "Visible to eligible students" },
               { label: "Drafts", value: quizzes.filter((quiz) => quiz.status === "DRAFT").length, note: "Staff only" },
-              { label: "Student attempts", value: quizzes.reduce((total, quiz) => total + quiz.attempts.length, 0), note: "Latest attempts recorded" },
+              { label: "Student attempts", value: quizzes.reduce((total, quiz) => total + (canViewResultsForOffering(quiz.courseOffering.id) ? quiz.attempts.length : 0), 0), note: "Latest attempts you can review" },
             ].map((stat) => (
               <div key={stat.label} className="rounded-xl border border-slate-200 bg-white px-4 py-3">
                 <p className="text-xs font-medium text-slate-500">{stat.label}</p>
