@@ -1,6 +1,7 @@
 "use client";
 
 import { useEffect, useRef, useState, type FormEvent } from "react";
+import { Camera, QrCode } from "lucide-react";
 import { submitQrAttendance } from "@/app/attendance/actions";
 
 export function QrCheckIn() {
@@ -99,22 +100,36 @@ export function QrCheckIn() {
   }
 
   return (
-    <div className="grid gap-5 md:grid-cols-[minmax(0,1fr)_minmax(0,1fr)]">
-      <div>
-        <div
-          id={scannerElementId}
-          className="min-h-12 overflow-hidden rounded-lg border border-slate-200 bg-slate-50"
-        />
+    <div className="grid gap-5 xl:grid-cols-2">
+      <div className="min-w-0">
+        <div className="relative">
+          <div
+            id={scannerElementId}
+            className="min-h-[15rem] overflow-hidden rounded-xl border border-[var(--line)] bg-[#f8faf7]"
+          />
+          {!isScanning ? (
+            <div className="pointer-events-none absolute inset-0 flex flex-col items-center justify-center rounded-xl bg-[#f8faf7] px-5 text-center">
+              <span className="flex size-12 items-center justify-center rounded-xl bg-[var(--brand-tint)] text-[var(--brand)]">
+                <QrCode size={25} aria-hidden="true" />
+              </span>
+              <p className="mt-3 text-sm font-semibold text-[var(--ink)]">Camera scanner ready</p>
+              <p className="mt-1 max-w-xs text-xs leading-5 text-[var(--muted)]">
+                Start the scanner and allow camera access to scan your instructor&apos;s QR code
+              </p>
+            </div>
+          ) : null}
+        </div>
         <button
           type="button"
           onClick={() => void (isScanning ? stopScanner() : startScanner())}
           disabled={isSubmitting}
-          className="mt-3 rounded-lg border border-slate-300 px-4 py-2.5 text-sm font-semibold text-slate-700 hover:bg-slate-50 disabled:opacity-60"
+          className="mt-3 inline-flex items-center gap-2 rounded-lg border border-[var(--line-strong)] bg-white px-4 py-2.5 text-sm font-semibold text-[var(--brand-deep)] hover:bg-[#f8faf7] disabled:opacity-60"
         >
+          <Camera size={16} aria-hidden="true" />
           {isScanning ? "Stop camera" : "Start camera scanner"}
         </button>
       </div>
-      <form onSubmit={handleSubmit}>
+      <form onSubmit={handleSubmit} className="flex min-w-0 flex-col">
         <label className="block text-sm font-medium text-slate-700">
           Enter QR code manually
           <input
@@ -123,14 +138,14 @@ export function QrCheckIn() {
             autoComplete="off"
             spellCheck={false}
             required
-            className="mt-1.5 w-full rounded-lg border border-slate-300 bg-white px-3 py-2.5 font-mono text-sm text-slate-900 outline-none focus:border-blue-700 focus:ring-2 focus:ring-blue-100"
+            className="mt-1.5 w-full rounded-lg border border-slate-300 bg-white px-3 py-2.5 font-mono text-sm text-slate-900 outline-none focus:border-[#006b3f] focus:ring-2 focus:ring-emerald-100"
             placeholder="Paste the code from your instructor"
           />
         </label>
         <button
           type="submit"
           disabled={isSubmitting || !token.trim()}
-          className="mt-3 rounded-lg bg-[#006b3f] px-4 py-2.5 text-sm font-semibold text-white hover:bg-[#005531] disabled:cursor-wait disabled:opacity-60"
+          className="mt-3 w-fit rounded-lg bg-[#006b3f] px-4 py-2.5 text-sm font-semibold text-white hover:bg-[#005531] disabled:cursor-wait disabled:opacity-60"
         >
           {isSubmitting ? "Checking in..." : "Check in"}
         </button>
