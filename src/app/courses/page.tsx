@@ -11,6 +11,7 @@ import { Suspense, type ReactNode } from "react";
 import { getCurrentUser } from "@/lib/current-user";
 import { prisma } from "@/lib/prisma";
 import { WorkspaceHeader as WorkspaceNavigationHeader } from "@/app/workspace-header";
+import { PageSkeleton } from "@/components/ui/workspace-skeleton";
 
 export default function CoursesPage() {
   return (
@@ -463,13 +464,5 @@ function CourseMetric({
 }
 
 function CoursesLoading() {
-  return (
-    <main className="mx-auto max-w-6xl px-5 py-10" aria-busy="true">
-      <div className="h-5 w-48 animate-pulse rounded bg-slate-200" />
-      <div className="mt-8 grid gap-4 md:grid-cols-2">
-        <div className="h-52 animate-pulse rounded-xl bg-slate-100" />
-        <div className="h-52 animate-pulse rounded-xl bg-slate-100" />
-      </div>
-    </main>
-  );
+  return <PageSkeleton rows={5} />;
 }
