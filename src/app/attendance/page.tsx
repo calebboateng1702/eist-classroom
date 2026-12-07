@@ -356,7 +356,7 @@ async function StaffAttendance({
                       isOpen={session.isOpen}
                     />
 
-                    <section className="mt-5 rounded-xl border border-[var(--line)] bg-[var(--surface-soft)] p-3 sm:p-4">
+                    <section className="mt-5 rounded-xl border border-[var(--line)] bg-slate-50 p-3 sm:p-4">
                       <div className="flex flex-wrap items-center justify-between gap-3">
                         <div>
                           <h3 className="text-sm font-semibold text-[var(--ink)]">Class register</h3>
