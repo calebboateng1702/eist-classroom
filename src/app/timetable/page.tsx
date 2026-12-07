@@ -4,6 +4,7 @@ import { redirect } from "next/navigation";
 import { Suspense } from "react";
 import { getCurrentUser } from "@/lib/current-user";
 import { prisma } from "@/lib/prisma";
+import { PageSkeleton } from "@/components/ui/workspace-skeleton";
 
 const weekdays = [
   "Monday",
