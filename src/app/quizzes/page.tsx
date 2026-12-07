@@ -222,6 +222,35 @@ async function StaffQuizzes({
     ? await prisma.quizSession.count({ where: { quizId: selectedQuizId, ...attemptWhere } })
     : 0;
   const totalPages = Math.max(1, Math.ceil(totalMatchingAttempts / PAGE_SIZE));
+  const attemptStatusGroups = canReviewSelectedQuiz
+    ? await prisma.quizSession.groupBy({
+        by: ["status"],
+        where: { quizId: selectedQuizId },
+        _count: { _all: true },
+      })
+    : [];
+  const completedAttempts = attemptStatusGroups.find((item) => item.status === "COMPLETED")?._count._all ?? 0;
+  const pendingManualGrades = canReviewSelectedQuiz
+    ? await prisma.quizQuestionAttempt.count({
+        where: {
+          quizSession: { quizId: selectedQuizId, status: "COMPLETED" },
+          question: { type: { in: ["SHORT_ANSWER", "VIDEO_ANSWER"] } },
+          submittedAt: { not: null },
+          timedOut: false,
+          gradedAt: null,
+        },
+      })
+    : 0;
+  const pendingIntegrityReviews = canReviewSelectedQuiz
+    ? await prisma.quizProctoringSnapshot.count({
+        where: {
+          quizSession: { quizId: selectedQuizId, status: { not: "IN_PROGRESS" } },
+          expiresAt: { gt: new Date() },
+          hasFlags: true,
+          reviewedAt: null,
+        },
+      })
+    : 0;
   const safePage = Math.min(page, totalPages);
   const attemptIds = canReviewSelectedQuiz && selectedQuiz ? selectedQuiz.attempts.map(({ id }) => id) : [];
   const totalAttemptsAcrossQuizzes = quizzes.reduce((total, quiz) => total + (canViewResultsForOffering(quiz.courseOffering.id) ? quiz._count.attempts : 0), 0);
@@ -464,6 +493,19 @@ async function StaffQuizzes({
                               <button type="submit" className="rounded-lg bg-[#006b3f] px-4 py-2.5 text-sm font-semibold text-white">Apply filters</button>
                             </form>
                             <p className="text-xs text-slate-500">Showing {totalMatchingAttempts ? (safePage - 1) * PAGE_SIZE + 1 : 0}–{Math.min(safePage * PAGE_SIZE, totalMatchingAttempts)} of {totalMatchingAttempts.toLocaleString()} matching attempts</p>
+                            <div className="grid gap-2 sm:grid-cols-2 xl:grid-cols-4">
+                              {[
+                                { label: "All attempts", value: quiz._count.attempts },
+                                { label: "Completed", value: completedAttempts },
+                                { label: "Answers to grade", value: pendingManualGrades },
+                                { label: "Integrity reviews", value: pendingIntegrityReviews },
+                              ].map((item) => (
+                                <div key={item.label} className="rounded-lg border border-slate-200 bg-white px-3 py-2">
+                                  <p className="text-xs text-slate-500">{item.label}</p>
+                                  <p className="mt-1 text-xl font-semibold text-slate-900">{item.value.toLocaleString()}</p>
+                                </div>
+                              ))}
+                            </div>
                           </>
                         )}
                         {quiz.attempts.map((attempt) => (
