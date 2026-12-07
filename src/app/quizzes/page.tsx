@@ -346,6 +346,20 @@ async function StaffQuizzes({
               server. The correct options remain private.
             </p>
           </div>
+          <div className="mb-5 grid gap-3 sm:grid-cols-2 xl:grid-cols-4">
+            {[
+              { label: "Total quizzes", value: quizzes.length, note: "Across assigned courses" },
+              { label: "Published", value: quizzes.filter((quiz) => quiz.status === "PUBLISHED").length, note: "Visible to eligible students" },
+              { label: "Drafts", value: quizzes.filter((quiz) => quiz.status === "DRAFT").length, note: "Staff only" },
+              { label: "Student attempts", value: quizzes.reduce((total, quiz) => total + quiz.attempts.length, 0), note: "Latest attempts recorded" },
+            ].map((stat) => (
+              <div key={stat.label} className="rounded-xl border border-slate-200 bg-white px-4 py-3">
+                <p className="text-xs font-medium text-slate-500">{stat.label}</p>
+                <p className="mt-1 text-2xl font-semibold text-slate-900">{stat.value}</p>
+                <p className="mt-1 text-xs text-slate-500">{stat.note}</p>
+              </div>
+            ))}
+          </div>
           {quizzes.length ? (
             <div className="grid items-start gap-4 xl:grid-cols-2">
               {quizzes.map((quiz) => (
@@ -394,9 +408,12 @@ async function StaffQuizzes({
                   ) : null}
 
                   {canViewResultsForOffering(quiz.courseOffering.id) && quiz.attempts.length ? (
-                    <div className="mt-5 border-t border-slate-100 pt-4">
-                      <h3 className="text-sm font-semibold">Student attempts</h3>
-                      <div className="mt-3 space-y-2">
+                    <details className="mt-5 border-t border-slate-100 pt-4">
+                      <summary className="flex cursor-pointer list-none items-center justify-between gap-3 rounded-lg bg-slate-50 px-3 py-3 text-sm font-semibold text-slate-800 [&::-webkit-details-marker]:hidden">
+                        <span>Student attempts</span>
+                        <span className="text-xs font-medium text-slate-500">{quiz.attempts.length} recorded · Select to review</span>
+                      </summary>
+                      <div className="mt-3 space-y-3">
                         {quiz.attempts.map((attempt) => (
                           <div key={attempt.id} className="space-y-2">
                             <div className="flex flex-col justify-between gap-2 rounded-lg bg-slate-50 px-3 py-3 sm:flex-row sm:items-center">
@@ -612,7 +629,7 @@ async function StaffQuizzes({
                           </p>
                         ) : null}
                       </div>
-                    </div>
+                    </details>
                   ) : null}
                 </article>
               ))}
