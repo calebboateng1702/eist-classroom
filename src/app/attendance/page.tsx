@@ -239,16 +239,23 @@ async function StaffAttendance({
   return (
     <main className="workspace-page mx-auto min-h-screen max-w-6xl px-5 py-8 text-slate-900 sm:px-8 sm:py-10">
       <WorkspaceHeader subtitle="Attendance management" />
-      <div className="mt-7 grid gap-6">
-        <CreateAttendanceForm offerings={offerings} />
+      <div className="mt-7 grid gap-6 xl:grid-cols-[minmax(18rem,0.82fr)_minmax(0,1.5fr)] xl:items-start">
+        <div id="create-session" className="min-w-0">
+          <CreateAttendanceForm offerings={offerings} />
+        </div>
 
         <section>
-          <div className="mb-4">
-            <h1 className="text-xl font-semibold">Recent sessions</h1>
+          <div className="mb-4 flex flex-wrap items-end justify-between gap-3">
+            <div>
+              <h1 className="text-xl font-semibold">Recent sessions</h1>
             <p className="mt-1 text-sm text-slate-500">
               Showing open sessions and sessions from the last 14 days. Manual
               changes require a reason and are added to the audit log.
             </p>
+            </div>
+            <span className="rounded-full bg-[var(--brand-tint)] px-3 py-1 text-xs font-semibold text-[var(--brand-deep)]">
+              {sessions.length} {sessions.length === 1 ? "session" : "sessions"}
+            </span>
           </div>
           {sessions.length ? (
             <div className="space-y-5">
@@ -273,7 +280,7 @@ async function StaffAttendance({
                 return (
                   <article
                     key={session.id}
-                    className="rounded-xl border border-slate-200 bg-white p-5 sm:p-6"
+                    className="min-w-0 rounded-xl border border-slate-200 bg-white p-4 shadow-sm sm:p-5"
                   >
                     <div className="flex flex-col justify-between gap-3 sm:flex-row sm:items-start">
                       <div>
