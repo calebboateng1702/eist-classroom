@@ -126,11 +126,6 @@ export function SidebarNav(props: { items: NavEntry[]; groups: NavGroup[]; unrea
 
 export function MobileNav(props: { items: NavEntry[]; groups: NavGroup[]; unread: number }) {
   const [open, setOpen] = useState(false);
-  const [mounted, setMounted] = useState(false);
-
-  useEffect(() => {
-    setMounted(true);
-  }, []);
 
   useEffect(() => {
     if (!open) return;
@@ -161,7 +156,7 @@ export function MobileNav(props: { items: NavEntry[]; groups: NavGroup[]; unread
       >
         <Menu size={20} aria-hidden="true" />
       </button>
-      {mounted && open
+      {open
         ? createPortal(
             <div
               id="eist-mobile-navigation"
