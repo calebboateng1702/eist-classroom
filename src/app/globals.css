@@ -759,3 +759,44 @@ body {
   }
 }
 
+/* Compact lecturer assessment workspace */
+.workspace-disclosure {
+  overflow: clip;
+}
+
+.workspace-disclosure > summary {
+  list-style: none;
+  display: flex;
+  min-height: 3.25rem;
+  align-items: center;
+  justify-content: space-between;
+  gap: 1rem;
+}
+
+.workspace-disclosure > summary::-webkit-details-marker {
+  display: none;
+}
+
+.workspace-disclosure > summary::after {
+  content: "+";
+  display: inline-flex;
+  width: 1.7rem;
+  height: 1.7rem;
+  flex: 0 0 auto;
+  align-items: center;
+  justify-content: center;
+  border: 1px solid var(--line);
+  border-radius: 0.5rem;
+  color: var(--brand);
+  font-size: 1.1rem;
+  line-height: 1;
+}
+
+.workspace-disclosure[open] > summary::after {
+  content: "−";
+}
+
+.workspace-page article[class*="rounded-xl"][class*="border"][class*="bg-white"] {
+  min-width: 0;
+}
+
