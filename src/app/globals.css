@@ -621,25 +621,46 @@ body {
 }
 
 .app-topbar {
-  width: 100%;
+  right: 0;
+  width: auto;
   min-width: 0;
-  max-width: 100%;
+  max-width: none;
 }
 
 @media (min-width: 1024px) {
   .app-topbar {
-    width: calc(100% - var(--sidebar-w));
+    left: var(--sidebar-w);
+    right: 0;
+    width: auto;
   }
 }
 
-.app-topbar > *,
-.app-topbar-actions,
-.app-user {
+.app-topbar > * {
   min-width: 0;
 }
 
+.app-topbar-title {
+  flex: 1 1 auto;
+}
+
 .app-topbar-actions {
+  display: flex;
   flex: 0 0 auto;
+  flex-shrink: 0;
+  align-items: center;
+  gap: 0.5rem;
+  margin-left: auto;
+  visibility: visible;
+  opacity: 1;
+}
+
+.app-topbar-actions > * {
+  flex: 0 0 auto;
+}
+
+.app-user {
+  position: relative;
+  min-width: max-content;
 }
 /* -------------------------------------------------- interface refresh */
 
