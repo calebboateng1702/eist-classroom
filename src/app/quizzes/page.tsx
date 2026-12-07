@@ -29,7 +29,8 @@ export default function QuizzesPage() {
   );
 }
 
-async function QuizzesContent() {
+async function QuizzesContent({ searchParams }: { searchParams: Promise<{ quiz?: string; page?: string; q?: string; status?: string }> }) {
+  const params = await searchParams;
   const user = await getCurrentUser();
   if (!user) {
     redirect("/login");
@@ -45,6 +46,7 @@ async function QuizzesContent() {
         manageAll={user.permissions.includes("quizzes.manage")}
         viewAllResults={user.permissions.includes("quizzes.results.all")}
         viewAssignedResults={user.permissions.includes("quizzes.results.assigned")}
+        searchParams={params}
       />
     );
   }
@@ -69,12 +71,29 @@ async function StaffQuizzes({
   manageAll,
   viewAllResults,
   viewAssignedResults,
+  searchParams,
 }: {
   userId: string;
   manageAll: boolean;
   viewAllResults: boolean;
   viewAssignedResults: boolean;
+  searchParams: { quiz?: string; page?: string; q?: string; status?: string };
 }) {
+  const PAGE_SIZE = 25;
+  const selectedQuizId = searchParams.quiz?.trim() ?? "";
+  const parsedPage = Number.parseInt(searchParams.page ?? "1", 10);
+  const page = Number.isFinite(parsedPage) ? Math.max(1, parsedPage) : 1;
+  const search = (searchParams.q ?? "").trim().slice(0, 80);
+  const allowedStatuses = ["IN_PROGRESS", "COMPLETED", "TIMED_OUT", "ABANDONED"];
+  const statusFilter = allowedStatuses.includes(searchParams.status ?? "") ? searchParams.status : "";
+  const attemptWhere = {
+    ...(statusFilter ? { status: statusFilter as "IN_PROGRESS" | "COMPLETED" | "TIMED_OUT" | "ABANDONED" } : {}),
+    ...(search ? { user: { OR: [
+      { firstName: { contains: search, mode: "insensitive" as const } },
+      { lastName: { contains: search, mode: "insensitive" as const } },
+      { studentProfile: { is: { studentNumber: { contains: search, mode: "insensitive" as const } } } },
+    ] } } : {}),
+  };
   const offerings = await prisma.courseOffering.findMany({
     where: {
       course: { isActive: true },
@@ -124,6 +143,7 @@ async function StaffQuizzes({
     ? await prisma.quiz.findMany({
         where: {
           courseOfferingId: { in: offerings.map(({ id }) => id) },
+          ...(selectedQuizId ? { id: selectedQuizId } : {}),
         },
         select: {
           id: true,
@@ -160,7 +180,9 @@ async function StaffQuizzes({
             orderBy: { position: "asc" },
             take: 30,
           },
+          _count: { select: { attempts: true } },
           attempts: {
+            where: selectedQuizId ? attemptWhere : { id: "__skip_attempts__" },
             select: {
               id: true,
               status: true,
@@ -186,16 +208,31 @@ async function StaffQuizzes({
               },
             },
             orderBy: { startedAt: "desc" },
-            take: 200,
+            skip: selectedQuizId ? (page - 1) * PAGE_SIZE : 0,
+            take: selectedQuizId ? PAGE_SIZE : 0,
           },
         },
         orderBy: { createdAt: "desc" },
         take: 50,
       })
     : [];
-  const attemptIds = quizzes
-    .filter((quiz) => canViewResultsForOffering(quiz.courseOffering.id))
-    .flatMap((quiz) => quiz.attempts.map(({ id }) => id));
+  const selectedQuiz = quizzes.find((quiz) => quiz.id === selectedQuizId);
+  const canReviewSelectedQuiz = Boolean(selectedQuiz && canViewResultsForOffering(selectedQuiz.courseOffering.id));
+  const totalMatchingAttempts = canReviewSelectedQuiz
+    ? await prisma.quizSession.count({ where: { quizId: selectedQuizId, ...attemptWhere } })
+    : 0;
+  const totalPages = Math.max(1, Math.ceil(totalMatchingAttempts / PAGE_SIZE));
+  const safePage = Math.min(page, totalPages);
+  const attemptIds = canReviewSelectedQuiz && selectedQuiz ? selectedQuiz.attempts.map(({ id }) => id) : [];
+  const totalAttemptsAcrossQuizzes = quizzes.reduce((total, quiz) => total + (canViewResultsForOffering(quiz.courseOffering.id) ? quiz._count.attempts : 0), 0);
+  const pageUrl = (nextPage: number) => {
+    const params = new URLSearchParams();
+    params.set("quiz", selectedQuizId);
+    params.set("page", String(nextPage));
+    if (search) params.set("q", search);
+    if (statusFilter) params.set("status", statusFilter);
+    return "/quizzes?" + params.toString();
+  };
   const manualAnswers = attemptIds.length
     ? await prisma.quizQuestionAttempt.findMany({
         where: {
@@ -351,7 +388,7 @@ async function StaffQuizzes({
               { label: "Total quizzes", value: quizzes.length, note: "Across assigned courses" },
               { label: "Published", value: quizzes.filter((quiz) => quiz.status === "PUBLISHED").length, note: "Visible to eligible students" },
               { label: "Drafts", value: quizzes.filter((quiz) => quiz.status === "DRAFT").length, note: "Staff only" },
-              { label: "Student attempts", value: quizzes.reduce((total, quiz) => total + (canViewResultsForOffering(quiz.courseOffering.id) ? quiz.attempts.length : 0), 0), note: "Latest attempts you can review" },
+              { label: "Student attempts", value: totalAttemptsAcrossQuizzes, note: "All recorded attempts you can review" },
             ].map((stat) => (
               <div key={stat.label} className="rounded-xl border border-slate-200 bg-white px-4 py-3">
                 <p className="text-xs font-medium text-slate-500">{stat.label}</p>
@@ -365,7 +402,7 @@ async function StaffQuizzes({
               {quizzes.map((quiz) => (
                 <article
                   key={quiz.id}
-                  className="rounded-xl border border-slate-200 bg-white p-5 sm:p-6"
+                  className={`rounded-xl border bg-white p-5 sm:p-6 ${selectedQuizId === quiz.id ? "border-emerald-300 ring-1 ring-emerald-100 xl:col-span-2" : "border-slate-200"}`}
                 >
                   <div className="flex flex-col justify-between gap-3 sm:flex-row sm:items-start">
                     <div>
@@ -394,8 +431,8 @@ async function StaffQuizzes({
                       </p>
                     </div>
                     <p className="text-xs text-slate-500">
-                      {quiz.attempts.length} attempt
-                      {quiz.attempts.length === 1 ? "" : "s"}
+                      {quiz._count.attempts} attempt
+                      {quiz._count.attempts === 1 ? "" : "s"}
                     </p>
                   </div>
                   {quiz.instructions ? (
@@ -407,13 +444,28 @@ async function StaffQuizzes({
                     <PublishQuizButton quizId={quiz.id} />
                   ) : null}
 
-                  {canViewResultsForOffering(quiz.courseOffering.id) && quiz.attempts.length ? (
-                    <details className="mt-5 border-t border-slate-100 pt-4">
+                  {canViewResultsForOffering(quiz.courseOffering.id) && quiz._count.attempts > 0 ? (
+                    <details open={selectedQuizId === quiz.id} className="mt-5 border-t border-slate-100 pt-4">
                       <summary className="flex cursor-pointer list-none items-center justify-between gap-3 rounded-lg bg-slate-50 px-3 py-3 text-sm font-semibold text-slate-800 [&::-webkit-details-marker]:hidden">
                         <span>Student attempts</span>
-                        <span className="text-xs font-medium text-slate-500">{quiz.attempts.length} recorded · Select to review</span>
+                        <span className="text-xs font-medium text-slate-500">{quiz._count.attempts.toLocaleString()} recorded · Select to review</span>
                       </summary>
                       <div className="mt-3 space-y-3">
+                        {selectedQuizId !== quiz.id ? (
+                          <Link href={`/quizzes?quiz=${quiz.id}&page=1`} className="inline-flex rounded-lg bg-[#006b3f] px-4 py-2.5 text-sm font-semibold text-white hover:bg-[#005531]">Review all attempts</Link>
+                        ) : (
+                          <>
+                            <form action="/quizzes" method="get" className="grid gap-2 sm:grid-cols-[minmax(0,1fr)_190px_auto]">
+                              <input type="hidden" name="quiz" value={quiz.id} />
+                              <input name="q" defaultValue={search} placeholder="Search student name or index number" className="rounded-lg border border-slate-300 px-3 py-2.5 text-sm" />
+                              <select name="status" defaultValue={statusFilter} className="rounded-lg border border-slate-300 bg-white px-3 py-2.5 text-sm">
+                                <option value="">All statuses</option><option value="IN_PROGRESS">In progress</option><option value="COMPLETED">Completed</option><option value="TIMED_OUT">Timed out</option><option value="ABANDONED">Abandoned</option>
+                              </select>
+                              <button type="submit" className="rounded-lg bg-[#006b3f] px-4 py-2.5 text-sm font-semibold text-white">Apply filters</button>
+                            </form>
+                            <p className="text-xs text-slate-500">Showing {totalMatchingAttempts ? (safePage - 1) * PAGE_SIZE + 1 : 0}–{Math.min(safePage * PAGE_SIZE, totalMatchingAttempts)} of {totalMatchingAttempts.toLocaleString()} matching attempts</p>
+                          </>
+                        )}
                         {quiz.attempts.map((attempt) => (
                           <div key={attempt.id} className="space-y-2">
                             <div className="flex flex-col justify-between gap-2 rounded-lg bg-slate-50 px-3 py-3 sm:flex-row sm:items-center">
@@ -623,10 +675,14 @@ async function StaffQuizzes({
                             ) : null}
                           </div>
                         ))}
-                        {quiz.attempts.length >= 200 ? (
-                          <p className="text-xs text-slate-500">
-                            Showing the latest 200 attempts.
-                          </p>
+                        {selectedQuizId === quiz.id ? (
+                          <div className="flex flex-wrap items-center justify-between gap-3 border-t border-slate-100 pt-4">
+                            <p className="text-xs text-slate-500">Page {safePage} of {totalPages} · 25 attempts per page</p>
+                            <div className="flex gap-2">
+                              <Link aria-disabled={safePage <= 1} className={`rounded-lg border px-3 py-2 text-sm ${safePage <= 1 ? "pointer-events-none border-slate-200 text-slate-300" : "border-slate-300 text-slate-700 hover:bg-slate-50"}`} href={pageUrl(Math.max(1, safePage - 1))}>Previous</Link>
+                              <Link aria-disabled={safePage >= totalPages} className={`rounded-lg border px-3 py-2 text-sm ${safePage >= totalPages ? "pointer-events-none border-slate-200 text-slate-300" : "border-slate-300 text-slate-700 hover:bg-slate-50"}`} href={pageUrl(Math.min(totalPages, safePage + 1))}>Next</Link>
+                            </div>
+                          </div>
                         ) : null}
                       </div>
                     </details>
