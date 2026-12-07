@@ -125,12 +125,12 @@ async function PresentationsContent() {
   return (
     <main className="workspace-page mx-auto min-h-screen max-w-6xl px-5 py-8 text-slate-900 sm:px-8 sm:py-10">
       <WorkspaceHeader subtitle="Presentation assessments" />
-      <header className="mt-7 flex flex-wrap items-start justify-between gap-4">
+      <header className="mt-7 flex flex-wrap items-end justify-between gap-5 border-b border-[color:var(--line)] pb-6">
         <div>
           <p className="text-xs font-semibold uppercase tracking-[0.14em] text-[#006b3f]">
             Course assessments
           </p>
-          <h1 className="mt-1 text-2xl font-semibold tracking-tight">
+          <h1 className="mt-2 text-3xl font-bold tracking-tight sm:text-[2rem]">
             Presentations
           </h1>
           <p className="mt-2 max-w-2xl text-sm leading-6 text-slate-600">
@@ -148,15 +148,20 @@ async function PresentationsContent() {
       </header>
 
       {canManage ? (
-        <section className="mt-7 rounded-xl border border-slate-200 bg-white p-5 sm:p-6">
-          <div className="mb-5">
-            <h2 className="text-lg font-semibold">Create an assessment draft</h2>
+        <section className="mt-7 overflow-hidden rounded-2xl border border-[color:var(--line)] bg-white shadow-sm">
+          <div className="border-b border-[color:var(--line)] bg-[#fbfdfb] px-5 py-5 sm:px-7">
+            <div className="flex items-center gap-3">
+              <span className="flex size-10 items-center justify-center rounded-xl bg-[#e6f3ea] text-[#006b3f]"><Presentation size={20} aria-hidden="true" /></span>
+              <h2 className="text-lg font-bold">Create an assessment draft</h2>
+            </div>
             <p className="mt-1 text-sm leading-5 text-slate-600">
               Choose the course, presentation format, title, and instructions.
               Schedule presentation entries and assign eligible students from
               the course offering roster.
             </p>
           </div>
+          </div>
+          <div className="space-y-5 px-5 py-6 sm:px-7">
           {offerings.length ? (
             <PresentationAssessmentForm offerings={offerings} />
           ) : (
@@ -165,6 +170,7 @@ async function PresentationsContent() {
               course scope.
             </p>
           )}
+          </div>
         </section>
       ) : null}
 
@@ -184,11 +190,11 @@ async function PresentationsContent() {
             </span>
           </div>
           {assessments.length ? (
-            <div className="grid gap-4 md:grid-cols-2">
+            <div className="grid gap-5 xl:grid-cols-2">
               {assessments.map((assessment) => (
                 <article
                   key={assessment.id}
-                  className="rounded-xl border border-slate-200 bg-white p-5"
+                  className="group rounded-2xl border border-[color:var(--line)] bg-white p-5 shadow-sm transition hover:border-[#b9d5c2] hover:shadow-md sm:p-6"
                 >
                   <div className="flex items-start gap-3">
                     <span className="flex size-10 shrink-0 items-center justify-center rounded-lg bg-[#eff8f2] text-[#006b3f]">
