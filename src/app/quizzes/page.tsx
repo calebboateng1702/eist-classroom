@@ -729,115 +729,68 @@ async function StudentQuizzes({ userId }: { userId: string }) {
       })
     : [];
 
-  return (
-    <main className="workspace-page mx-auto min-h-screen max-w-4xl px-5 py-8 text-slate-900 sm:px-8 sm:py-10">
-      <WorkspaceHeader subtitle={`Quizzes · ${student.studentNumber}`} />
-      <section className="mt-7">
-        <h1 className="text-xl font-semibold">Available quizzes</h1>
-        <p className="mt-1 text-sm text-slate-500">
-          Each quiz allows one attempt. You can resume an in-progress attempt,
-          but cannot retake a quiz after your attempt has ended.
-        </p>
-        {quizzes.length ? (
-          <div className="mt-4 space-y-4">
-            {quizzes.map((quiz) => {
-              const latestAttempt = quiz.attempts[0];
-              const isAvailable =
-                (!quiz.availableFrom || quiz.availableFrom <= now) &&
-                (!quiz.availableUntil || quiz.availableUntil > now);
-              return (
-                <article
-                  key={quiz.id}
-                  className="rounded-xl border border-slate-200 bg-white p-5 sm:p-6"
-                >
-                  <div className="flex flex-wrap items-start justify-between gap-3">
-                    <div>
-                      <h2 className="font-semibold">{quiz.title}</h2>
-                      <p className="mt-1 text-sm text-slate-600">
-                        {quiz.courseOffering.course.code} —{" "}
-                        {quiz.courseOffering.course.title}
-                      </p>
-                      <p className="mt-1 text-xs text-slate-500">
-                        {quiz.courseOffering.academicClass.code},{" "}
-                        {quiz.courseOffering.academicYear.code},{" "}
-                        {quiz.courseOffering.semester.name} ·{" "}
-                        {quiz.questions.length} questions
-                        {quiz.webcamProctoringEnabled ? " · optional webcam snapshots" : ""}
-                      </p>
-                      {quiz.availableUntil ? (
-                        <p className="mt-2 text-xs text-slate-500">
-                          Closes {formatDate(quiz.availableUntil)} (Ghana time, GMT)
-                        </p>
-                      ) : null}
-                    </div>
-                    {latestAttempt ? (
-                      <StatusBadge status={latestAttempt.status} />
-                    ) : null}
-                  </div>
-                  {quiz.instructions ? (
-                    <p className="mt-4 whitespace-pre-wrap rounded-lg bg-slate-50 p-4 text-sm leading-6 text-slate-700">
-                      {quiz.instructions}
-                    </p>
-                  ) : null}
-                  {latestAttempt?.result && latestAttempt.result.manualReviewCount > 0 ? (
-                    <div className="mt-4 rounded-lg border border-amber-200 bg-amber-50 p-4">
-                      <p className="text-sm font-semibold text-amber-950">
-                        Your written and video answers are awaiting lecturer review.
-                      </p>
-                      <p className="mt-1 text-sm text-amber-900">
-                        Your score will be available after all written and video answers are graded.
-                      </p>
-                    </div>
-                  ) : latestAttempt?.result ? (
-                    <div className="mt-4 rounded-lg border border-blue-100 bg-blue-50 p-4">
-                      <p className="text-sm font-semibold text-blue-950">
-                        {quiz.showFinalScore
-                          ? `Your score: ${latestAttempt.result.totalScore}/${latestAttempt.result.maximumScore} (${latestAttempt.result.percentage.toFixed(1)}%)`
-                          : "Your quiz is complete. Your instructor has hidden the final score."}
-                      </p>
-                    </div>
-                  ) : null}
-                  {latestAttempt?.status === "IN_PROGRESS" ? (
-                    quiz.webcamProctoringEnabled ? (
-                      <StartQuizButton
-                        quizId={quiz.id}
-                        webcamProctoringEnabled
-                        defaultWebcamConsent={latestAttempt.webcamConsentGiven}
-                        hasActiveAttempt
-                      />
-                    ) : (
-                      <Link
-                        href={`/quizzes/attempt/${latestAttempt.id}`}
-                        className="mt-4 inline-flex rounded-lg bg-[#006b3f] px-4 py-2.5 text-sm font-semibold text-white hover:bg-[#005531]"
-                      >
-                        Continue quiz
-                      </Link>
-                    )
-                  ) : latestAttempt ? (
-                    <p className="mt-4 rounded-lg bg-slate-50 px-3 py-2 text-sm text-slate-600">
-                      Attempt used ({latestAttempt.status.replaceAll("_", " ").toLowerCase()}).
-                      Retakes are not allowed.
-                    </p>
-                  ) : isAvailable ? (
-                    <StartQuizButton
-                      quizId={quiz.id}
-                      webcamProctoringEnabled={quiz.webcamProctoringEnabled}
-                    />
-                  ) : (
-                    <p className="mt-4 text-sm text-slate-500">
-                      This quiz is closed.
-                    </p>
-                  )}
-                </article>
-              );
-            })}
+  const inProgress = quizzes.filter((quiz) => quiz.attempts[0]?.status === "IN_PROGRESS");
+  const completed = quizzes.filter((quiz) => ["COMPLETED", "TIMED_OUT", "ABANDONED"].includes(quiz.attempts[0]?.status ?? ""));
+  const available = quizzes.filter((quiz) => !quiz.attempts[0] && (!quiz.availableFrom || quiz.availableFrom <= now) && (!quiz.availableUntil || quiz.availableUntil > now));
+  const closed = quizzes.filter((quiz) => !quiz.attempts[0] && quiz.availableUntil && quiz.availableUntil <= now);
+
+  const renderQuizCard = (quiz: (typeof quizzes)[number]) => {
+    const latestAttempt = quiz.attempts[0];
+    const isAvailable = (!quiz.availableFrom || quiz.availableFrom <= now) && (!quiz.availableUntil || quiz.availableUntil > now);
+    const status = latestAttempt?.status ?? (isAvailable ? "AVAILABLE" : "CLOSED");
+    const statusStyle = status === "COMPLETED" ? "bg-emerald-50 text-emerald-800 ring-emerald-200" : status === "IN_PROGRESS" ? "bg-blue-50 text-blue-800 ring-blue-200" : status === "TIMED_OUT" ? "bg-amber-50 text-amber-800 ring-amber-200" : status === "AVAILABLE" ? "bg-[#eaf4ed] text-[#006b3f] ring-[#cfe4d5]" : "bg-slate-100 text-slate-600 ring-slate-200";
+    return (
+      <article key={quiz.id} className="group overflow-hidden rounded-2xl border border-slate-200 bg-white shadow-sm transition hover:-translate-y-0.5 hover:border-emerald-200 hover:shadow-lg">
+        <div className="h-1.5 bg-gradient-to-r from-[#006b3f] via-[#d6ad2b] to-[#006b3f]" />
+        <div className="p-5 sm:p-6">
+          <div className="flex flex-wrap items-start justify-between gap-3">
+            <div className="min-w-0">
+              <p className="text-xs font-bold uppercase tracking-[0.14em] text-[#006b3f]">{quiz.courseOffering.course.code} · {quiz.courseOffering.academicClass.code}</p>
+              <h2 className="mt-2 text-lg font-bold tracking-tight text-slate-950">{quiz.title}</h2>
+              <p className="mt-1 text-sm text-slate-600">{quiz.courseOffering.course.title}</p>
+            </div>
+            <span className={`inline-flex shrink-0 items-center rounded-full px-3 py-1.5 text-xs font-bold ring-1 ${statusStyle}`}>{status.replaceAll("_", " ")}</span>
           </div>
-        ) : (
-          <EmptyState>
-            No published quizzes are currently available for your active
-            enrolments.
-          </EmptyState>
-        )}
+          <div className="mt-5 grid grid-cols-2 gap-3 rounded-xl bg-slate-50 p-3 sm:grid-cols-3">
+            <div><p className="text-[11px] font-semibold uppercase tracking-wide text-slate-400">Questions</p><p className="mt-1 text-sm font-semibold text-slate-800">{quiz.questions.length}</p></div>
+            <div><p className="text-[11px] font-semibold uppercase tracking-wide text-slate-400">Semester</p><p className="mt-1 text-sm font-semibold text-slate-800">{quiz.courseOffering.semester.name}</p></div>
+            <div className="col-span-2 sm:col-span-1"><p className="text-[11px] font-semibold uppercase tracking-wide text-slate-400">Deadline</p><p className="mt-1 text-sm font-semibold text-slate-800">{quiz.availableUntil ? formatDate(quiz.availableUntil) : "No closing date"}</p></div>
+          </div>
+          {quiz.instructions ? <details className="mt-4 rounded-xl border border-slate-200"><summary className="cursor-pointer px-4 py-3 text-sm font-semibold text-slate-700">Read quiz instructions</summary><p className="whitespace-pre-wrap border-t border-slate-100 px-4 py-3 text-sm leading-6 text-slate-600">{quiz.instructions}</p></details> : null}
+          {latestAttempt?.result?.manualReviewCount ? <div className="mt-4 rounded-xl border border-amber-200 bg-amber-50 p-4"><p className="text-sm font-semibold text-amber-950">Awaiting lecturer review</p><p className="mt-1 text-sm text-amber-900">Your written or video answers are being reviewed. Your final score will appear when grading is complete.</p></div> : latestAttempt?.result ? <div className="mt-4 flex items-center justify-between gap-3 rounded-xl border border-emerald-100 bg-emerald-50 p-4"><div><p className="text-xs font-bold uppercase tracking-wide text-emerald-800">Final result</p><p className="mt-1 text-sm text-emerald-950">{quiz.showFinalScore ? `${latestAttempt.result.totalScore} / ${latestAttempt.result.maximumScore} · ${latestAttempt.result.percentage.toFixed(1)}%` : "Your instructor has hidden the final score."}</p></div><span className="rounded-full bg-white px-3 py-1 text-xs font-bold text-emerald-800">Submitted</span></div> : null}
+          {latestAttempt?.status === "IN_PROGRESS" ? <div className="mt-5 flex flex-wrap items-center justify-between gap-3"><p className="text-xs text-blue-700">Your attempt is saved. Continue where you left off.</p>{quiz.webcamProctoringEnabled ? <StartQuizButton quizId={quiz.id} webcamProctoringEnabled defaultWebcamConsent={latestAttempt.webcamConsentGiven} hasActiveAttempt /> : <Link href={`/quizzes/attempt/${latestAttempt.id}`} className="inline-flex items-center justify-center rounded-xl bg-[#006b3f] px-5 py-3 text-sm font-bold text-white shadow-sm transition hover:bg-[#005531] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#006b3f]">Resume quiz <span aria-hidden="true" className="ml-2">→</span></Link>}</div> : latestAttempt ? <p className="mt-4 text-xs text-slate-500">Attempt used · Retakes are not allowed.</p> : isAvailable ? <div className="mt-5 flex flex-wrap items-center justify-between gap-3"><p className="text-xs text-slate-500">{quiz.webcamProctoringEnabled ? "Optional webcam snapshots may be enabled." : "One attempt is allowed."}</p><StartQuizButton quizId={quiz.id} webcamProctoringEnabled={quiz.webcamProctoringEnabled} /></div> : <p className="mt-4 text-sm text-slate-500">This quiz is closed.</p>}
+        </div>
+      </article>
+    );
+  };
+
+  return (
+    <main className="workspace-page mx-auto min-h-screen max-w-6xl px-5 py-8 text-slate-900 sm:px-8 sm:py-10">
+      <WorkspaceHeader subtitle={`Student portal · ${student.studentNumber}`} />
+      <section className="mt-8">
+        <div className="overflow-hidden rounded-2xl bg-[#073b29] px-6 py-7 text-white shadow-sm sm:px-8 sm:py-9">
+          <p className="text-xs font-bold uppercase tracking-[0.18em] text-[#e4c45c]">Assessment centre</p>
+          <div className="mt-2 flex flex-col justify-between gap-5 sm:flex-row sm:items-end">
+            <div><h1 className="text-2xl font-bold tracking-tight sm:text-3xl">Your quizzes</h1><p className="mt-2 max-w-2xl text-sm leading-6 text-emerald-50/80">View upcoming assessments, continue an attempt or review your completed results.</p></div>
+            <p className="text-xs text-emerald-50/70">One attempt per quiz · Ghana time (GMT)</p>
+          </div>
+        </div>
+        <div className="mt-5 grid grid-cols-2 gap-3 lg:grid-cols-4">
+          {[
+            {label:"Available",value:available.length,detail:"Ready to start",tone:"text-[#006b3f]"},
+            {label:"In progress",value:inProgress.length,detail:"Resume your attempt",tone:"text-blue-700"},
+            {label:"Completed",value:completed.length,detail:"Submitted attempts",tone:"text-emerald-700"},
+            {label:"Closed",value:closed.length,detail:"Deadline passed",tone:"text-slate-500"},
+          ].map((item)=><div key={item.label} className="rounded-2xl border border-slate-200 bg-white p-4 shadow-sm"><p className="text-xs font-semibold text-slate-500">{item.label}</p><p className={`mt-1 text-3xl font-bold ${item.tone}`}>{item.value}</p><p className="mt-1 text-xs text-slate-400">{item.detail}</p></div>)}
+        </div>
+        {quizzes.length ? <div className="mt-8 space-y-8">
+          {[
+            {title:"Continue your work",description:"Pick up an assessment you have already started.",items:inProgress},
+            {title:"Ready to begin",description:"Assessments currently open for your enrolled courses.",items:available},
+            {title:"Completed assessments",description:"Your submitted quizzes and available results.",items:completed},
+            {title:"Closed assessments",description:"Quizzes whose submission window has ended.",items:closed},
+          ].filter(section=>section.items.length>0).map(section=><section key={section.title}><div className="mb-4"><h2 className="text-lg font-bold text-slate-900">{section.title}</h2><p className="mt-1 text-sm text-slate-500">{section.description}</p></div><div className="grid gap-4 lg:grid-cols-2">{section.items.map(renderQuizCard)}</div></section>)}
+        </div> : <EmptyState>No published quizzes are currently available for your active enrolments.</EmptyState>}
       </section>
     </main>
   );
