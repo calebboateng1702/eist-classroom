@@ -29,6 +29,7 @@ import {
 import { getCurrentUser } from "@/lib/current-user";
 import { prisma } from "@/lib/prisma";
 import { WorkspaceHeader } from "@/app/workspace-header";
+import { PageSkeleton } from "@/components/ui/workspace-skeleton";
 
 export default function AcademicManagementPage() {
   return (
@@ -618,9 +619,5 @@ function formatMeetingTime(minute: number) {
 }
 
 function PageLoading() {
-  return (
-    <main className="flex min-h-screen items-center justify-center bg-[#f8faf7] px-5">
-      <p className="text-sm text-slate-500">Loading academic records...</p>
-    </main>
-  );
+  return <PageSkeleton rows={6} />;
 }
