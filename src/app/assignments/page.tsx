@@ -139,18 +139,58 @@ async function StaffAssignments({
       })
     : [];
 
+  const publishedCount = assignments.filter(
+    (assignment) => Boolean(assignment.publishedAt),
+  ).length;
+  const draftCount = assignments.length - publishedCount;
+  const submissionCount = assignments.reduce(
+    (total, assignment) => total + assignment.submissions.length,
+    0,
+  );
+  const awaitingReviewCount = assignments.reduce(
+    (total, assignment) =>
+      total +
+      assignment.submissions.filter(
+        (submission) => !submission.feedback.length,
+      ).length,
+    0,
+  );
+
   return (
-    <main className="workspace-page mx-auto min-h-screen max-w-6xl px-5 py-8 text-slate-900 sm:px-8 sm:py-10">
+    <main className="workspace-page mx-auto min-h-screen max-w-[100rem] px-5 py-8 text-slate-900 sm:px-8 sm:py-10">
       <WorkspaceHeader subtitle="Assignment management" />
+      <section className="border-b border-[var(--line)] pb-6">
+        <p className="text-sm font-semibold text-[var(--brand)]">Lecturer workspace</p>
+        <h1 className="mt-1 text-2xl font-bold text-[var(--ink)] sm:text-3xl">
+          Assignment management
+        </h1>
+        <p className="mt-2 max-w-2xl text-sm leading-6 text-[var(--muted)]">
+          Create coursework, publish instructions, review student submissions and record grades across your assigned courses.
+        </p>
+      </section>
+
+      <section aria-label="Assignment overview" className="mt-5 grid gap-3 sm:grid-cols-2 xl:grid-cols-4">
+        <AssignmentOverviewMetric label="Total assignments" value={assignments.length} detail="Across assigned courses" />
+        <AssignmentOverviewMetric label="Published" value={publishedCount} detail="Visible to enrolled students" />
+        <AssignmentOverviewMetric label="Drafts" value={draftCount} detail="Visible to staff only" />
+        <AssignmentOverviewMetric label="Awaiting review" value={awaitingReviewCount} detail={`${submissionCount} total submissions received`} />
+      </section>
+
       <div className="mt-6 grid gap-5">
         <details className="workspace-disclosure rounded-xl border border-[color:var(--line)] bg-white">
-          <summary className="cursor-pointer px-4 py-3 text-sm font-semibold text-[#006b3f]">Create a new assignment</summary>
+          <summary className="flex cursor-pointer list-none items-center justify-between gap-3 px-4 py-4 text-sm font-semibold text-[var(--brand-deep)] [&::-webkit-details-marker]:hidden">
+            <span>
+              <span className="block">Create a new assignment</span>
+              <span className="mt-0.5 block text-xs font-normal text-[var(--muted)]">Choose a course, set instructions, marks and a submission deadline</span>
+            </span>
+            <span className="shrink-0 rounded-lg bg-[var(--brand-tint)] px-3 py-2 text-xs font-semibold">New assignment</span>
+          </summary>
           <div className="border-t border-[color:var(--line)] p-4"><CreateAssignmentForm offerings={offerings} /></div>
         </details>
         <section>
           <div className="mb-4">
-            <h1 className="text-xl font-semibold">Assignments and submissions</h1>
-            <p className="mt-1 text-sm text-slate-500">
+            <h2 className="text-lg font-semibold text-[var(--ink)]">Assignments and submissions</h2>
+            <p className="mt-1 text-sm text-[var(--muted)]">
               Drafts are visible only to staff. Published assignments are
               visible to currently enrolled students. Text submissions and
               grading feedback are recorded in the audit log.
@@ -271,6 +311,24 @@ async function StaffAssignments({
         </section>
       </div>
     </main>
+  );
+}
+
+function AssignmentOverviewMetric({
+  label,
+  value,
+  detail,
+}: {
+  label: string;
+  value: number;
+  detail: string;
+}) {
+  return (
+    <article className="rounded-xl border border-[var(--line)] bg-white p-4 shadow-[0_1px_2px_rgb(20_33_26/4%)]">
+      <p className="text-xs font-medium text-[var(--muted)]">{label}</p>
+      <p className="mt-1 text-2xl font-bold tabular-nums text-[var(--ink)]">{value}</p>
+      <p className="mt-1 text-xs text-[var(--muted)]">{detail}</p>
+    </article>
   );
 }
 
