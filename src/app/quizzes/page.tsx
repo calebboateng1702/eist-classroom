@@ -509,8 +509,8 @@ async function StaffQuizzes({
                           </>
                         )}
                         {quiz.attempts.map((attempt) => (
-                          <div key={attempt.id} className="space-y-2">
-                            <div className="flex flex-col justify-between gap-2 rounded-lg bg-slate-50 px-3 py-3 sm:flex-row sm:items-center">
+                          <details key={attempt.id} className="rounded-lg border border-slate-200 p-3">
+                            <summary className="flex cursor-pointer list-none flex-col justify-between gap-2 rounded-lg bg-slate-50 px-3 py-3 sm:flex-row sm:items-center [&::-webkit-details-marker]:hidden">
                               <div>
                                 <p className="text-sm font-medium">
                                   {attempt.user.firstName} {attempt.user.lastName}
@@ -715,7 +715,7 @@ async function StaffQuizzes({
                                 ))}
                               </section>
                             ) : null}
-                          </div>
+                          </details>
                         ))}
                         {selectedQuizId === quiz.id ? (
                           <div className="flex flex-wrap items-center justify-between gap-3 border-t border-slate-100 pt-4">
