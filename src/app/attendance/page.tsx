@@ -239,7 +239,7 @@ async function StaffAttendance({
   return (
     <main className="workspace-page mx-auto min-h-screen max-w-6xl px-5 py-8 text-slate-900 sm:px-8 sm:py-10">
       <WorkspaceHeader subtitle="Attendance management" />
-      <div className="mt-7 grid gap-6 xl:grid-cols-[minmax(18rem,0.82fr)_minmax(0,1.5fr)] xl:items-start">
+      <div className="mt-7 grid gap-6 2xl:grid-cols-[minmax(22rem,0.9fr)_minmax(0,1.6fr)] 2xl:items-start">
         <div id="create-session" className="min-w-0">
           <CreateAttendanceForm offerings={offerings} />
         </div>
