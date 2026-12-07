@@ -1,7 +1,7 @@
 import { CalendarDays, Clock3, MapPin, Users } from "lucide-react";
 import Link from "next/link";
 import { redirect } from "next/navigation";
-import { Suspense } from "react";
+import { Suspense, type ReactNode } from "react";
 import { WorkspaceHeader } from "@/app/workspace-header";
 import { PageSkeleton } from "@/components/ui/workspace-skeleton";
 import { getCurrentUser } from "@/lib/current-user";
@@ -334,7 +334,7 @@ function SummaryCard({
   value,
   detail,
 }: {
-  icon: React.ReactNode;
+  icon: ReactNode;
   label: string;
   value: string;
   detail: string;
