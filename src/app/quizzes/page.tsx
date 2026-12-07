@@ -347,7 +347,7 @@ async function StaffQuizzes({
             </p>
           </div>
           {quizzes.length ? (
-            <div className="space-y-5">
+            <div className="grid items-start gap-4 xl:grid-cols-2">
               {quizzes.map((quiz) => (
                 <article
                   key={quiz.id}
