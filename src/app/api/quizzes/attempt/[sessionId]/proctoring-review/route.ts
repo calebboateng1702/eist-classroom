@@ -68,14 +68,14 @@ export async function GET(_request: Request, { params }: RouteContext) {
       reviewedBy: { select: { firstName: true, lastName: true } },
     },
     orderBy: { capturedAt: "desc" },
-    take: 100,
+    take: 1000,
   });
 
   const webcamUnavailableEvents = await prisma.quizEvent.findMany({
     where: { quizSessionId: sessionId, eventType: "WEBCAM_UNAVAILABLE" },
     select: { id: true, createdAt: true },
     orderBy: { createdAt: "desc" },
-    take: 100,
+    take: 1000,
   });
 
   return NextResponse.json(
