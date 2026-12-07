@@ -146,7 +146,7 @@ export function ManualAttendanceForm({
   );
 
   return (
-    <form action={formAction} className="grid gap-2 border-b border-slate-100 py-3 last:border-0 sm:grid-cols-[minmax(160px,1fr)_180px_minmax(140px,1fr)_auto] sm:items-end">
+    <form action={formAction} className="grid min-w-0 gap-3 py-3 sm:grid-cols-[minmax(150px,1.05fr)_minmax(130px,0.8fr)_minmax(160px,1.15fr)_auto] sm:items-end">
       <input type="hidden" name="sessionId" value={sessionId} />
       <input type="hidden" name="studentId" value={student.id} />
       <div>
