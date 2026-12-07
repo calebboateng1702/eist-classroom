@@ -9,7 +9,6 @@ const UUID_PATTERN = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{
 const BATCH_SIZE = 500;
 
 export async function GET(
-  request: Request,
   { params }: { params: Promise<{ quizId: string }> },
 ) {
   const { quizId } = await params;
