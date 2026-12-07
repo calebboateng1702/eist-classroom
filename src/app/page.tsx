@@ -294,10 +294,6 @@ async function AuthenticatedHome() {
   );
 }
 
-function WorkspaceLoading() {
-  return <DashboardSkeleton />;
-}
-
 function notificationDestination(type: string) {
   switch (type) {
     case "ASSIGNMENT":
