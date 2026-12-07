@@ -738,7 +738,7 @@ async function StudentQuizzes({ userId }: { userId: string }) {
     const latestAttempt = quiz.attempts[0];
     const isAvailable = (!quiz.availableFrom || quiz.availableFrom <= now) && (!quiz.availableUntil || quiz.availableUntil > now);
     const status = latestAttempt?.status ?? (isAvailable ? "AVAILABLE" : "CLOSED");
-    const statusStyle = status === "COMPLETED" ? "bg-emerald-50 text-emerald-800 ring-emerald-200" : status === "IN_PROGRESS" ? "bg-blue-50 text-blue-800 ring-blue-200" : status === "TIMED_OUT" ? "bg-amber-50 text-amber-800 ring-amber-200" : status === "AVAILABLE" ? "bg-[#eaf4ed] text-[#006b3f] ring-[#cfe4d5]" : "bg-slate-100 text-slate-600 ring-slate-200";
+    const statusStyle = !latestAttempt ? (isAvailable ? "bg-[#eaf4ed] text-[#006b3f] ring-[#cfe4d5]" : "bg-slate-100 text-slate-600 ring-slate-200") : status === "COMPLETED" ? "bg-emerald-50 text-emerald-800 ring-emerald-200" : status === "IN_PROGRESS" ? "bg-blue-50 text-blue-800 ring-blue-200" : status === "TIMED_OUT" ? "bg-amber-50 text-amber-800 ring-amber-200" : "bg-slate-100 text-slate-600 ring-slate-200";
     return (
       <article key={quiz.id} className="group overflow-hidden rounded-2xl border border-slate-200 bg-white shadow-sm transition hover:-translate-y-0.5 hover:border-emerald-200 hover:shadow-lg">
         <div className="h-1.5 bg-gradient-to-r from-[#006b3f] via-[#d6ad2b] to-[#006b3f]" />
