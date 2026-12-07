@@ -19,6 +19,7 @@ import {
 import { readProctoringFlags } from "@/lib/quiz-proctoring";
 import { prisma } from "@/lib/prisma";
 import { WorkspaceHeader as WorkspaceNavigationHeader } from "@/app/workspace-header";
+import { PageSkeleton } from "@/components/ui/workspace-skeleton";
 
 export default function QuizzesPage() {
   return (
@@ -875,13 +876,7 @@ function EmptyState({ children }: { children: ReactNode }) {
 }
 
 function QuizzesLoading() {
-  return (
-    <main className="mx-auto max-w-4xl px-5 py-10" aria-busy="true">
-      <div className="h-5 w-48 animate-pulse rounded bg-slate-200" />
-      <div className="mt-8 h-48 animate-pulse rounded-xl bg-slate-100" />
-      <span className="sr-only">Loading quizzes</span>
-    </main>
-  );
+  return <PageSkeleton rows={5} />;
 }
 
 function formatDate(date: Date) {
