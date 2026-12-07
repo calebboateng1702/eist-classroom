@@ -221,7 +221,7 @@ async function AcademicManagementContent() {
           </div>
         </div>
 
-        <div className="mt-8 grid gap-3 sm:grid-cols-2 xl:grid-cols-5">
+        <div className="mt-6 grid grid-cols-2 gap-3 sm:grid-cols-3 xl:grid-cols-5">
           <SummaryCard icon={GraduationCap} label="Programmes" count={programmes.length} />
           <SummaryCard icon={CalendarDays} label="Academic years" count={academicYears.length} />
           <SummaryCard icon={Layers3} label="Active classes" count={classes.length} />
@@ -229,7 +229,7 @@ async function AcademicManagementContent() {
           <SummaryCard icon={BookOpen} label="Course offerings" count={offerings.length} />
         </div>
 
-        <div className="mt-8 grid gap-5 lg:grid-cols-2">
+        <div className="mt-6 grid gap-4 lg:grid-cols-2 xl:grid-cols-3">
           <AcademicForm
             title="Create programme"
             description="Add a programme to group academic classes and courses."
@@ -430,7 +430,7 @@ async function AcademicManagementContent() {
           </AcademicForm>
         </div>
 
-        <section className="mt-8 rounded-xl border border-slate-200 bg-white p-5 sm:p-6">
+        <section className="mt-6 rounded-xl border border-slate-200 bg-white p-4 sm:p-5">
           <div className="mb-5">
             <h2 className="font-semibold">Weekly course timetable</h2>
             <p className="mt-1 text-sm text-slate-500">
@@ -439,9 +439,9 @@ async function AcademicManagementContent() {
             </p>
           </div>
           {meetingSlots.length ? (
-            <div className="overflow-x-auto">
+            <div className="max-h-[26rem] overflow-auto rounded-lg">
               <table className="w-full min-w-[760px] border-collapse text-left text-sm">
-                <thead>
+                <thead className="sticky top-0 z-10 bg-[#f6f8f5]">
                   <tr className="border-b border-slate-200 text-xs uppercase tracking-wide text-slate-500">
                     <th scope="col" className="pb-3 pr-4 font-medium">Day</th>
                     <th scope="col" className="pb-3 pr-4 font-medium">Time</th>
@@ -486,7 +486,7 @@ async function AcademicManagementContent() {
           ) : null}
         </section>
 
-        <section className="mt-8 rounded-xl border border-slate-200 bg-white p-5 sm:p-6">
+        <section className="mt-6 rounded-xl border border-slate-200 bg-white p-4 sm:p-5">
           <div className="mb-5">
             <h2 className="font-semibold">Course offerings</h2>
             <p className="mt-1 text-sm text-slate-500">
