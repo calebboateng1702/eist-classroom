@@ -322,23 +322,6 @@ async function StaffQuizzes({
   const flaggedSnapshotCounts = new Map(
     flaggedSnapshotGroups.map((group) => [group.quizSessionId, group._count._all]),
   );
-  const webcamUnavailableEvents = attemptIds.length
-    ? await prisma.quizEvent.findMany({
-        where: {
-          quizSessionId: { in: attemptIds },
-          eventType: "WEBCAM_UNAVAILABLE",
-        },
-        select: { id: true, quizSessionId: true, createdAt: true },
-        orderBy: { createdAt: "desc" },
-        take: 1000,
-      })
-    : [];
-  const webcamUnavailableBySession = new Map<string, typeof webcamUnavailableEvents>();
-  for (const event of webcamUnavailableEvents) {
-    const events = webcamUnavailableBySession.get(event.quizSessionId) ?? [];
-    events.push(event);
-    webcamUnavailableBySession.set(event.quizSessionId, events);
-  }
   const integrityEvents = attemptIds.length
     ? await prisma.quizEvent.findMany({
         where: {
@@ -622,13 +605,7 @@ async function StaffQuizzes({
                               </section>
                             ) : null}
                             {attempt.webcamConsentGiven ? (
-                              <LazyProctoringReviewPanel
-                                sessionId={attempt.id}
-                                webcamUnavailableEvents={(webcamUnavailableBySession.get(attempt.id) ?? []).map((event) => ({
-                                  id: event.id,
-                                  createdAt: event.createdAt.toISOString(),
-                                }))}
-                              />
+                              <LazyProctoringReviewPanel sessionId={attempt.id} />
                             ) : null}
                           </details>
                         ))}
