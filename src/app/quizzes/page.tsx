@@ -182,7 +182,7 @@ async function StaffQuizzes({
           },
           _count: { select: { attempts: true } },
           attempts: {
-            where: selectedQuizId ? attemptWhere : undefined,
+            where: selectedQuizId ? { ...attemptWhere, quizId: selectedQuizId } : undefined,
             select: {
               id: true,
               status: true,
