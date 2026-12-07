@@ -249,7 +249,7 @@ async function TimetableContent() {
                     <section
                       key={day}
                       aria-labelledby={`weekday-${index + 1}`}
-                      className="min-w-0 overflow-hidden rounded-xl border border-[var(--line)] bg-white shadow-[0_1px_2px_rgb(20_33_26/4%)]"
+                      className="min-w-0 self-start overflow-hidden rounded-xl border border-[var(--line)] bg-white shadow-[0_1px_2px_rgb(20_33_26/4%)]"
                     >
                       <header className="flex items-center justify-between gap-2 border-b border-[var(--line)] bg-[#f8faf7] px-4 py-3">
                         <h3
@@ -300,7 +300,7 @@ async function TimetableContent() {
                           ))}
                         </ol>
                       ) : (
-                        <div className="flex min-h-28 items-center justify-center px-4 py-5 text-center">
+                        <div className="flex min-h-16 items-center justify-center px-4 py-4 text-center">
                           <p className="text-xs text-[var(--muted)]">No classes scheduled</p>
                         </div>
                       )}
