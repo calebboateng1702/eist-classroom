@@ -470,7 +470,66 @@ async function StudentAttendance({ userId }: { userId: string }) {
   });
 
   if (!student) {
-    const recordedSessions = sessions.filter((session) => session.records.length > 0).length;
+    return (
+      <>
+        <WorkspaceHeader subtitle="My attendance" />
+        <main className="workspace-page">
+          <div className="mx-auto max-w-[100rem]">
+            <EmptyState>
+              Your account does not have an active student profile. Contact your
+              administrator.
+            </EmptyState>
+          </div>
+        </main>
+      </>
+    );
+  }
+
+  const enrollments = await prisma.classEnrollment.findMany({
+    where: { studentId: student.id, isActive: true },
+    select: { classId: true, academicYearId: true },
+  });
+  const pairs = enrollments.map(({ classId, academicYearId }) => ({
+    classId,
+    academicYearId,
+  }));
+  const sessions = pairs.length
+    ? await prisma.attendanceSession.findMany({
+        where: {
+          OR: pairs.map(({ classId, academicYearId }) => ({
+            courseOffering: {
+              is: { classId, academicYearId },
+            },
+          })),
+          endsAt: { gte: new Date(now.getTime() - 30 * 24 * 60 * 60 * 1000) },
+        },
+        select: {
+          id: true,
+          title: true,
+          startsAt: true,
+          endsAt: true,
+          isOpen: true,
+          courseOffering: {
+            select: {
+              classId: true,
+              academicYearId: true,
+              course: { select: { code: true, title: true } },
+              academicClass: { select: { code: true } },
+              academicYear: { select: { code: true } },
+            },
+          },
+          records: {
+            where: { studentId: student.id },
+            select: { status: true, method: true, markedAt: true },
+            take: 1,
+          },
+        },
+        orderBy: { startsAt: "desc" },
+        take: 50,
+      })
+    : [];
+
+  const recordedSessions = sessions.filter((session) => session.records.length > 0).length;
   const upcomingSessions = sessions.filter((session) => session.startsAt > now).length;
   const presentSessions = sessions.filter((session) =>
     ["PRESENT", "LATE"].includes(session.records[0]?.status ?? ""),
@@ -550,16 +609,12 @@ async function StudentAttendance({ userId }: { userId: string }) {
                     >
                       <div className="min-w-0">
                         <div className="flex flex-wrap items-center gap-2">
-                          <h3 className="text-sm font-semibold text-[var(--ink)]">
-                            {session.title}
-                          </h3>
+                          <h3 className="text-sm font-semibold text-[var(--ink)]">{session.title}</h3>
                           <span className="rounded-md bg-[var(--brand-tint)] px-2 py-0.5 text-[11px] font-semibold text-[var(--brand-deep)]">
                             {session.courseOffering.course.code}
                           </span>
                         </div>
-                        <p className="mt-1 text-sm text-[var(--muted)]">
-                          {session.courseOffering.course.title}
-                        </p>
+                        <p className="mt-1 text-sm text-[var(--muted)]">{session.courseOffering.course.title}</p>
                         <p className="mt-1 text-xs text-[var(--muted)]">
                           {session.courseOffering.academicClass.code} · {session.courseOffering.academicYear.code}
                         </p>
