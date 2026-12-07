@@ -1,18 +1,34 @@
 "use client";
 
-import { useRef, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import {
   MAX_VIDEO_ANSWER_BYTES,
   MAX_VIDEO_ANSWER_SECONDS,
 } from "@/lib/quiz-media-constants";
+import {
+  VIDEO_MIN_RECORDING_SECONDS,
+  VIDEO_STOP_MARGIN_SECONDS,
+  VIDEO_UPLOAD_GRACE_SECONDS,
+} from "@/lib/quiz-answer-policy";
 
-type VideoAnswerState = "empty" | "recording" | "uploading" | "ready" | "error";
+export type VideoAnswerState =
+  | "empty"
+  | "recording"
+  | "uploading"
+  | "ready"
+  | "error";
+
 type Props = {
   sessionId: string;
   questionIndex: number;
   maxDurationSeconds: number;
-  onReadyChange: (ready: boolean) => void;
+  /** Server-adjusted clock and the question's server deadline. */
+  getServerNow: () => number;
+  deadlineAtMs: number;
+  onStatusChange: (status: VideoAnswerState) => void;
 };
+
+const UPLOAD_ATTEMPTS = 3;
 
 function chooseRecordingType() {
   const candidates = [
@@ -24,25 +40,58 @@ function chooseRecordingType() {
   return candidates.find((type) => MediaRecorder.isTypeSupported(type));
 }
 
+function putWithProgress(
+  url: string,
+  blob: Blob,
+  contentType: string,
+  upsert: boolean,
+  onProgress: (percent: number) => void,
+) {
+  return new Promise<void>((resolve, reject) => {
+    const request = new XMLHttpRequest();
+    request.open("PUT", url);
+    request.setRequestHeader("Content-Type", contentType);
+    request.setRequestHeader("x-upsert", upsert ? "true" : "false");
+    request.upload.onprogress = (event) => {
+      if (event.lengthComputable)
+        onProgress(Math.round((event.loaded / event.total) * 100));
+    };
+    request.onload = () =>
+      request.status >= 200 && request.status < 300
+        ? resolve()
+        : reject(new Error(`Upload failed (${request.status}).`));
+    request.onerror = () =>
+      reject(new Error("The connection dropped during the upload."));
+    request.ontimeout = () => reject(new Error("The upload timed out."));
+    request.timeout = (VIDEO_UPLOAD_GRACE_SECONDS + 60) * 1000;
+    request.send(blob);
+  });
+}
+
 export function VideoAnswerRecorder({
   sessionId,
   questionIndex,
   maxDurationSeconds,
-  onReadyChange,
+  getServerNow,
+  deadlineAtMs,
+  onStatusChange,
 }: Props) {
   const [state, setState] = useState<VideoAnswerState>("empty");
   const [message, setMessage] = useState("");
   const [elapsedSeconds, setElapsedSeconds] = useState(0);
+  const [uploadPercent, setUploadPercent] = useState(0);
   const previewRef = useRef<HTMLVideoElement>(null);
   const streamRef = useRef<MediaStream | null>(null);
   const recorderRef = useRef<MediaRecorder | null>(null);
   const chunksRef = useRef<Blob[]>([]);
   const durationTimerRef = useRef<number | null>(null);
   const clockTimerRef = useRef<number | null>(null);
+  const mountedRef = useRef(true);
+  const discardRecordingRef = useRef(false);
 
   function setAnswerState(next: VideoAnswerState) {
     setState(next);
-    onReadyChange(next === "ready");
+    onStatusChange(next);
   }
 
   function stopTracks() {
@@ -59,63 +108,143 @@ export function VideoAnswerRecorder({
     if (previewRef.current) previewRef.current.srcObject = null;
   }
 
+  useEffect(() => {
+    mountedRef.current = true;
+
+    return () => {
+      mountedRef.current = false;
+      discardRecordingRef.current = true;
+
+      if (durationTimerRef.current !== null) {
+        window.clearTimeout(durationTimerRef.current);
+        durationTimerRef.current = null;
+      }
+
+      if (clockTimerRef.current !== null) {
+        window.clearInterval(clockTimerRef.current);
+        clockTimerRef.current = null;
+      }
+
+      const recorder = recorderRef.current;
+
+      if (recorder && recorder.state !== "inactive") {
+        recorder.stop();
+      }
+
+      streamRef.current?.getTracks().forEach((track) => track.stop());
+      streamRef.current = null;
+
+      if (previewRef.current) {
+        previewRef.current.srcObject = null;
+      }
+    };
+  }, []);
+  async function postJson(path: string, body: unknown) {
+    const response = await fetch(`/api/quizzes/attempt/${sessionId}/${path}`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      credentials: "same-origin",
+      body: JSON.stringify(body),
+    });
+    const payload = await response.json().catch(() => null);
+    return { response, payload };
+  }
+
   async function uploadRecording(blob: Blob, contentType: string) {
     if (!blob.size || blob.size > MAX_VIDEO_ANSWER_BYTES) {
-      throw new Error("The video must be 10 MB or smaller. Please record a shorter answer.");
-    }
-    const uploadUrlResponse = await fetch(
-      `/api/quizzes/attempt/${sessionId}/video-upload`,
-      {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ questionIndex, contentType }),
-      },
-    );
-    const uploadUrlPayload = await uploadUrlResponse.json().catch(() => null);
-    if (!uploadUrlResponse.ok || typeof uploadUrlPayload?.signedUrl !== "string") {
       throw new Error(
-        typeof uploadUrlPayload?.error === "string"
-          ? uploadUrlPayload.error
+        "The video must be 10 MB or smaller. Please record a shorter answer.",
+      );
+    }
+
+    // The server stamps this request: it proves the recording was handed over
+    // before the deadline, which is what entitles the upload to finish.
+    const prepared = await postJson("video-upload", {
+      questionIndex,
+      contentType,
+    });
+    if (
+      !prepared.response.ok ||
+      typeof prepared.payload?.signedUrl !== "string"
+    ) {
+      throw new Error(
+        typeof prepared.payload?.error === "string"
+          ? prepared.payload.error
           : "A secure video upload could not be prepared.",
       );
     }
-    if (typeof uploadUrlPayload.contentType !== "string") {
-      throw new Error("The secure upload did not return a supported video format.");
-    }
-    const uploadResponse = await fetch(uploadUrlPayload.signedUrl, {
-      method: "PUT",
-      headers: {
-        "Content-Type": uploadUrlPayload.contentType,
-        "x-upsert": "false",
-      },
-      body: blob,
-    });
-    if (!uploadResponse.ok) {
-      throw new Error("The video could not be uploaded securely. Please try recording again.");
-    }
-    const confirmResponse = await fetch(
-      `/api/quizzes/attempt/${sessionId}/video-confirm`,
-      {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ questionIndex }),
-      },
-    );
-    const confirmPayload = await confirmResponse.json().catch(() => null);
-    if (!confirmResponse.ok || confirmPayload?.uploaded !== true) {
+    if (typeof prepared.payload.contentType !== "string") {
       throw new Error(
-        typeof confirmPayload?.error === "string"
-          ? confirmPayload.error
-          : "The uploaded video could not be verified.",
+        "The secure upload did not return a supported video format.",
       );
     }
+
+    const cutoffMs = deadlineAtMs + VIDEO_UPLOAD_GRACE_SECONDS * 1000;
+    let lastError: Error = new Error("The video could not be uploaded.");
+    for (let attempt = 1; attempt <= UPLOAD_ATTEMPTS; attempt += 1) {
+      if (getServerNow() > cutoffMs) break;
+      try {
+        setUploadPercent(0);
+        await putWithProgress(
+          prepared.payload.signedUrl,
+          blob,
+          prepared.payload.contentType,
+          attempt > 1,
+          setUploadPercent,
+        );
+        const confirmed = await postJson("video-confirm", { questionIndex });
+        if (confirmed.response.ok && confirmed.payload?.uploaded === true)
+          return;
+        // A rejected confirmation (for example, time limit passed) is final.
+        if (
+          confirmed.response.status === 409 ||
+          confirmed.response.status === 400
+        ) {
+          throw Object.assign(
+            new Error(
+              typeof confirmed.payload?.error === "string"
+                ? confirmed.payload.error
+                : "The uploaded video could not be verified.",
+            ),
+            { final: true },
+          );
+        }
+        lastError = new Error("The uploaded video could not be verified yet.");
+      } catch (error) {
+        if (error instanceof Error && "final" in error) throw error;
+        lastError = error instanceof Error ? error : lastError;
+      }
+      if (attempt < UPLOAD_ATTEMPTS) {
+        setMessage(
+          `Upload interrupted. Retrying (${attempt + 1} of ${UPLOAD_ATTEMPTS})…`,
+        );
+        await new Promise((resolve) =>
+          window.setTimeout(resolve, 1000 * attempt),
+        );
+      }
+    }
+    throw lastError;
   }
 
   async function startRecording() {
+    if (!mountedRef.current) return;
     setMessage("");
     setElapsedSeconds(0);
     setAnswerState("empty");
-    if (!navigator.mediaDevices?.getUserMedia || typeof MediaRecorder === "undefined") {
+
+    const remainingSeconds = Math.floor((deadlineAtMs - getServerNow()) / 1000);
+    const usableSeconds = remainingSeconds - VIDEO_STOP_MARGIN_SECONDS;
+    if (usableSeconds < VIDEO_MIN_RECORDING_SECONDS) {
+      setMessage(
+        "There is not enough time left to record and upload a video answer.",
+      );
+      setAnswerState("error");
+      return;
+    }
+    if (
+      !navigator.mediaDevices?.getUserMedia ||
+      typeof MediaRecorder === "undefined"
+    ) {
       setMessage("This browser does not support video-answer recording.");
       setAnswerState("error");
       return;
@@ -129,13 +258,52 @@ export function VideoAnswerRecorder({
 
     try {
       const stream = await navigator.mediaDevices.getUserMedia({
-        video: { facingMode: "user", width: { ideal: 640 }, height: { ideal: 480 } },
+        video: {
+          facingMode: "user",
+          width: { ideal: 640 },
+          height: { ideal: 480 },
+        },
         audio: true,
       });
+      if (!mountedRef.current) {
+        stream.getTracks().forEach((track) => track.stop());
+        return;
+      }
+
+      const remainingAfterPermission = Math.floor(
+        (deadlineAtMs - getServerNow()) / 1000,
+      );
+
+      if (
+        remainingAfterPermission - VIDEO_STOP_MARGIN_SECONDS <
+        VIDEO_MIN_RECORDING_SECONDS
+      ) {
+        stream.getTracks().forEach((track) => track.stop());
+        setMessage("There is not enough time left to record a video answer.");
+        setAnswerState("error");
+        return;
+      }
       streamRef.current = stream;
       if (previewRef.current) {
         previewRef.current.srcObject = stream;
         await previewRef.current.play();
+        const remainingAfterPreview = Math.floor(
+          (deadlineAtMs - getServerNow()) / 1000,
+        );
+
+        if (
+          remainingAfterPreview - VIDEO_STOP_MARGIN_SECONDS <
+          VIDEO_MIN_RECORDING_SECONDS
+        ) {
+          stopTracks();
+          setMessage("There is not enough time left to record a video answer.");
+          setAnswerState("error");
+          return;
+        }
+      }
+      if (!mountedRef.current) {
+        stream.getTracks().forEach((track) => track.stop());
+        return;
       }
 
       let recorder: MediaRecorder;
@@ -159,6 +327,10 @@ export function VideoAnswerRecorder({
         stopTracks();
       };
       recorder.onstop = () => {
+        if (discardRecordingRef.current || !mountedRef.current) {
+          chunksRef.current = [];
+          return;
+        }
         const recording = new Blob(chunksRef.current, {
           type: recorder.mimeType || mimeType,
         });
@@ -170,10 +342,13 @@ export function VideoAnswerRecorder({
           setAnswerState("error");
           return;
         }
+        setMessage("Uploading your video answer…");
         setAnswerState("uploading");
         void uploadRecording(recording, recordingType)
           .then(() => {
-            setMessage("Your video answer is securely uploaded and ready to submit.");
+            setMessage(
+              "Your video answer is securely uploaded and ready to submit.",
+            );
             setAnswerState("ready");
           })
           .catch((error: unknown) => {
@@ -185,17 +360,34 @@ export function VideoAnswerRecorder({
             setAnswerState("error");
           });
       };
+      discardRecordingRef.current = false;
       recorder.start(1000);
       setAnswerState("recording");
-      const maxDuration = Math.min(maxDurationSeconds, MAX_VIDEO_ANSWER_SECONDS);
+
+      // Recording ends before the deadline so the upload can start in time.
+      const stopAfterSeconds = Math.min(
+        maxDurationSeconds,
+        MAX_VIDEO_ANSWER_SECONDS,
+        Math.floor((deadlineAtMs - getServerNow()) / 1000) -
+          VIDEO_STOP_MARGIN_SECONDS,
+      );
       const startedAt = Date.now();
       clockTimerRef.current = window.setInterval(
-        () => setElapsedSeconds(Math.min(maxDuration, Math.floor((Date.now() - startedAt) / 1000))),
+        () =>
+          setElapsedSeconds(
+            Math.min(
+              stopAfterSeconds,
+              Math.floor((Date.now() - startedAt) / 1000),
+            ),
+          ),
         250,
       );
-      durationTimerRef.current = window.setTimeout(() => {
-        if (recorder.state === "recording") recorder.stop();
-      }, maxDuration * 1000);
+      durationTimerRef.current = window.setTimeout(
+        () => {
+          if (recorder.state === "recording") recorder.stop();
+        },
+        Math.max(1, stopAfterSeconds) * 1000,
+      );
     } catch (error) {
       stopTracks();
       setMessage(
@@ -209,21 +401,24 @@ export function VideoAnswerRecorder({
 
   function stopRecording() {
     const recorder = recorderRef.current;
-    if (recorder?.state === "recording") {
-      recorder.stop();
-      setAnswerState("uploading");
-    }
+    if (recorder?.state === "recording") recorder.stop();
   }
 
   const maxDuration = Math.min(maxDurationSeconds, MAX_VIDEO_ANSWER_SECONDS);
   return (
     <section className="space-y-3 rounded-xl border border-white/15 bg-white/10 p-4">
-      <p className="text-sm font-semibold text-white">Record your video answer</p>
+      <p className="text-sm font-semibold text-white">
+        Record your video answer
+      </p>
       <p className="text-xs leading-5 text-white/75">
         Camera and microphone are used only while recording this answer. Your
         clip is private to authorized course staff and is retained for 30 days
         after it is graded. Maximum recording time: {maxDuration} seconds; file
-        limit: 10 MB.
+        limit: 10 MB. Recording stops {VIDEO_STOP_MARGIN_SECONDS} seconds before
+        the timer ends so your video can upload; an upload that has started in
+        time may finish for up to {VIDEO_UPLOAD_GRACE_SECONDS} seconds after the
+        timer reaches zero. Nothing can be recorded or changed after the timer
+        ends.
       </p>
       <video
         ref={previewRef}
@@ -235,11 +430,25 @@ export function VideoAnswerRecorder({
       />
       {state === "recording" ? (
         <p role="status" className="text-sm font-semibold text-amber-100">
-          Recording: {elapsedSeconds}s / {maxDuration}s
+          Recording: {elapsedSeconds}s
         </p>
       ) : null}
+      {state === "uploading" ? (
+        <div role="status" className="space-y-1">
+          <div className="h-2 overflow-hidden rounded-full bg-white/20">
+            <div
+              className="h-full rounded-full bg-[#d6ad2b] transition-[width]"
+              style={{ width: `${uploadPercent}%` }}
+            />
+          </div>
+          <p className="text-xs text-white/80">Uploading… {uploadPercent}%</p>
+        </div>
+      ) : null}
       {message ? (
-        <p role={state === "error" ? "alert" : "status"} className="text-sm text-amber-100">
+        <p
+          role={state === "error" ? "alert" : "status"}
+          className="text-sm text-amber-100"
+        >
           {message}
         </p>
       ) : null}

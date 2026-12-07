@@ -5,6 +5,7 @@ import "./globals.css";
 import { SessionTimeout } from "@/app/session-timeout";
 import { SpeedInsights } from "@vercel/speed-insights/next";
 import { Analytics } from "@vercel/analytics/next";
+import { SingleTabGuard } from "@/app/single-tab-guard";
 
 export const metadata: Metadata = {
   title: {
@@ -27,6 +28,7 @@ export default async function RootLayout({ children }: { children: ReactNode }) 
   <SessionTimeout />
   <SpeedInsights />
   <Analytics />
+  <SingleTabGuard />
 </body>
     </html>
   );

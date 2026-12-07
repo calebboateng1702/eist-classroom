@@ -6,7 +6,12 @@ import { Prisma } from "../../../../generated/prisma/client";
 import { revalidatePath } from "next/cache";
 import { z } from "zod";
 import { requirePermission } from "@/lib/authorization";
+import {
+  INVITATION_VALID_DAYS,
+  createActivationToken,
+} from "@/lib/account-invitation";
 import { prisma } from "@/lib/prisma";
+import { sendAccountInvitationEmail } from "@/lib/transactional-email";
 
 export type UserActionState = {
   error?: string;
@@ -164,9 +169,29 @@ export async function provisionUser(
 
     revalidatePath("/admin/users");
     revalidatePath("/admin/academics");
+
+    // Invite the user by email. The temporary password is only shown to the
+    // administrator as a fallback when the invitation cannot be delivered.
+    try {
+      const token = await createActivationToken(newUserId);
+      await sendAccountInvitationEmail({
+        to: parsed.data.email,
+        recipientName: parsed.data.firstName,
+        roleLabel: parsed.data.role.replaceAll("_", " ").toLowerCase(),
+        token,
+        validDays: INVITATION_VALID_DAYS,
+      });
+    } catch (error) {
+      console.error("Account invitation email failed:", error);
+      return {
+        success:
+          "Account created, but the invitation email could not be sent. Deliver this temporary password securely; the user must change it at first sign-in.",
+        temporaryPassword,
+      };
+    }
+
     return {
-      success: "Account created. Copy the temporary password and deliver it securely to the user.",
-      temporaryPassword,
+      success: `Account created. An activation link was emailed to ${parsed.data.email}; it expires in ${INVITATION_VALID_DAYS} days.`,
     };
   } catch (error) {
     if (error instanceof UserActionError) {
