@@ -108,8 +108,12 @@ export function VideoAnswerRecorder({
     if (previewRef.current) previewRef.current.srcObject = null;
   }
 
+
   useEffect(() => {
     mountedRef.current = true;
+
+    // Capture the video element so cleanup uses the same reference.
+    const previewElement = previewRef.current;
 
     return () => {
       mountedRef.current = false;
@@ -134,11 +138,12 @@ export function VideoAnswerRecorder({
       streamRef.current?.getTracks().forEach((track) => track.stop());
       streamRef.current = null;
 
-      if (previewRef.current) {
-        previewRef.current.srcObject = null;
+      if (previewElement) {
+        previewElement.srcObject = null;
       }
     };
   }, []);
+
   async function postJson(path: string, body: unknown) {
     const response = await fetch(`/api/quizzes/attempt/${sessionId}/${path}`, {
       method: "POST",
