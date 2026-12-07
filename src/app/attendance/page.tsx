@@ -298,11 +298,23 @@ async function StaffAttendance({
                     .map(({ entry }) => entry.ipAddress)
                     .filter((ipAddress): ipAddress is string => Boolean(ipAddress)),
                 );
-                const presentCount = session.records.filter((record) =>
-                  ["PRESENT", "LATE"].includes(record.status),
+                const attendanceStatuses = sessionEnrollments.map(({ student }) =>
+                  records?.get(student.id)?.status ?? null,
+                );
+                const presentCount = attendanceStatuses.filter((status) =>
+                  ["PRESENT", "LATE"].includes(status ?? ""),
                 ).length;
-                const absentCount = session.records.filter(
-                  (record) => record.status === "ABSENT",
+                const absentCount = attendanceStatuses.filter(
+                  (status) => status === "ABSENT",
+                ).length;
+                const excusedCount = attendanceStatuses.filter(
+                  (status) => status === "EXCUSED",
+                ).length;
+                const notRecordedCount = attendanceStatuses.filter(
+                  (status) => status === null,
+                ).length;
+                const pendingCount = attendanceStatuses.filter(
+                  (status) => status === "PENDING_VERIFICATION",
                 ).length;
 
                 return (
@@ -370,6 +382,15 @@ async function StaffAttendance({
                           </span>
                           <span className="rounded-full bg-rose-50 px-2.5 py-1 font-semibold text-rose-700">
                             {absentCount} absent
+                          </span>
+                          <span className="rounded-full bg-sky-50 px-2.5 py-1 font-semibold text-sky-800">
+                            {excusedCount} excused
+                          </span>
+                          <span className="rounded-full bg-amber-50 px-2.5 py-1 font-semibold text-amber-800">
+                            {pendingCount} pending review
+                          </span>
+                          <span className="rounded-full bg-slate-100 px-2.5 py-1 font-semibold text-slate-700">
+                            {notRecordedCount} not recorded
                           </span>
                           <span className="rounded-full bg-white px-2.5 py-1 font-semibold text-slate-600 ring-1 ring-slate-200">
                             {sessionEnrollments.length} enrolled
