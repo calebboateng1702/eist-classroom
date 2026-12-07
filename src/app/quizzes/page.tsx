@@ -709,6 +709,7 @@ async function StaffQuizzes({
                                         </div>
                                       </div>
                                       <ProctoringSnapshotReviewForm
+                                        sessionId={attempt.id}
                                         snapshotId={snapshot.id}
                                         outcome={snapshot.reviewOutcome}
                                         note={snapshot.reviewNote ?? ""}
