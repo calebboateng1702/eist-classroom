@@ -540,6 +540,7 @@ async function CourseDetailsContent({ params }: CourseDetailsProps) {
           {null}
         </ActivitySection>
       </div>
+      </div>
     </main>
   );
 }
