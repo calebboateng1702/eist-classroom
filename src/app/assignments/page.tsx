@@ -142,8 +142,11 @@ async function StaffAssignments({
   return (
     <main className="workspace-page mx-auto min-h-screen max-w-6xl px-5 py-8 text-slate-900 sm:px-8 sm:py-10">
       <WorkspaceHeader subtitle="Assignment management" />
-      <div className="mt-7 grid gap-6">
-        <CreateAssignmentForm offerings={offerings} />
+      <div className="mt-6 grid gap-5">
+        <details className="workspace-disclosure rounded-xl border border-[color:var(--line)] bg-white">
+          <summary className="cursor-pointer px-4 py-3 text-sm font-semibold text-[#006b3f]">Create a new assignment</summary>
+          <div className="border-t border-[color:var(--line)] p-4"><CreateAssignmentForm offerings={offerings} /></div>
+        </details>
         <section>
           <div className="mb-4">
             <h1 className="text-xl font-semibold">Assignments and submissions</h1>
@@ -154,7 +157,7 @@ async function StaffAssignments({
             </p>
           </div>
           {assignments.length ? (
-            <div className="space-y-5">
+            <div className="grid items-start gap-4 xl:grid-cols-2">
               {assignments.map((assignment) => (
                 <article
                   key={assignment.id}
