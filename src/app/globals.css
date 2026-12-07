@@ -626,10 +626,20 @@ body {
   max-width: 100%;
 }
 
+@media (min-width: 1024px) {
+  .app-topbar {
+    width: calc(100% - var(--sidebar-w));
+  }
+}
+
 .app-topbar > *,
 .app-topbar-actions,
 .app-user {
   min-width: 0;
+}
+
+.app-topbar-actions {
+  flex: 0 0 auto;
 }
 /* -------------------------------------------------- interface refresh */
 
