@@ -51,7 +51,7 @@ export function LazyProctoringReviewPanel({
     setError("");
     try {
       const response = await fetch(
-        `/api/quizzes/attempt/${sessionId}/proctoring/review`,
+        `/api/quizzes/attempt/${sessionId}/proctoring-review`,
         { cache: "no-store" },
       );
       const payload = await response.json().catch(() => null);
