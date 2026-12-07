@@ -21,6 +21,7 @@ import {
   type AnalyticsChartMetric,
 } from "@/app/analytics/charts";
 import { WorkspaceHeader } from "@/app/workspace-header";
+import { PageSkeleton } from "@/components/ui/workspace-skeleton";
 import {
   averageSummaries,
   classifyStudentPerformance,
@@ -70,9 +71,7 @@ export default function AnalyticsPage() {
   return (
     <Suspense
       fallback={
-        <main className="flex min-h-screen items-center justify-center bg-[#f8faf7] px-5">
-          <p className="text-sm text-slate-500">Loading academic analytics...</p>
-        </main>
+        <PageSkeleton rows={4} />
       }
     >
       <AnalyticsContent />
