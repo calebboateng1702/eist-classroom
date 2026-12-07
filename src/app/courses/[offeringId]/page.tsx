@@ -175,6 +175,8 @@ async function CourseDetailsContent({ params }: CourseDetailsProps) {
           title: true,
           description: true,
           externalUrl: true,
+          fileUrl: true,
+          fileName: true,
           createdAt: true,
           uploadedBy: { select: { firstName: true, lastName: true } },
         },
@@ -328,14 +330,14 @@ async function CourseDetailsContent({ params }: CourseDetailsProps) {
           </section>
         ) : null}
 
-      <section className="self-start rounded-xl border border-[var(--line)] bg-white p-5">
-        <h2 className="font-semibold">Teaching team</h2>
+      <section className={`self-start rounded-xl border border-[var(--line)] bg-white p-5 ${offering.course.description ? "" : "lg:col-span-2"}`}>
+        <h2 className="font-semibold text-[var(--ink)]">Teaching team</h2>
         {offering.staff.length ? (
           <ul className="mt-3 grid gap-3 sm:grid-cols-2">
             {offering.staff.map(({ user: teacher }) => (
               <li
                 key={teacher.email}
-                className="rounded-lg bg-slate-50 px-4 py-3"
+                className="rounded-lg bg-[#f7f9f7] px-4 py-3"
               >
                 <p className="text-sm font-semibold">
                   {teacher.firstName} {teacher.lastName}
@@ -455,13 +457,23 @@ async function CourseDetailsContent({ params }: CourseDetailsProps) {
                   href={material.externalUrl}
                   target="_blank"
                   rel="noopener noreferrer"
-                  className="mt-2 inline-flex items-center gap-1 text-xs font-semibold text-blue-800 hover:underline"
+                  className="mt-2 inline-flex items-center gap-1 text-xs font-semibold text-[var(--brand-deep)] hover:underline"
                 >
                   Open resource <ExternalLink size={13} aria-hidden="true" />
                 </a>
+              ) : material.fileUrl ? (
+                <a
+                  href={`/api/private-documents/material/${material.id}`}
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  className="mt-2 inline-flex items-center gap-1 text-xs font-semibold text-[var(--brand-deep)] hover:underline"
+                >
+                  {material.fileName ? "Open " + material.fileName : "Open uploaded resource"}
+                  <ExternalLink size={13} aria-hidden="true" />
+                </a>
               ) : (
-                <p className="mt-2 text-xs text-slate-500">
-                  Resource link is unavailable.
+                <p className="mt-2 text-xs text-amber-700">
+                  No resource file or external link has been attached.
                 </p>
               )}
             </li>
