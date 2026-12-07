@@ -316,6 +316,9 @@ async function StaffAttendance({
                 const pendingCount = attendanceStatuses.filter(
                   (status) => status === "PENDING_VERIFICATION",
                 ).length;
+                const manualOverrideCount = attendanceStatuses.filter(
+                  (status) => status === "MANUAL_OVERRIDE",
+                ).length;
 
                 return (
                   <article
@@ -388,6 +391,9 @@ async function StaffAttendance({
                           </span>
                           <span className="rounded-full bg-amber-50 px-2.5 py-1 font-semibold text-amber-800">
                             {pendingCount} pending review
+                          </span>
+                          <span className="rounded-full bg-violet-50 px-2.5 py-1 font-semibold text-violet-800">
+                            {manualOverrideCount} manual override
                           </span>
                           <span className="rounded-full bg-slate-100 px-2.5 py-1 font-semibold text-slate-700">
                             {notRecordedCount} not recorded
