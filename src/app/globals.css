@@ -631,4 +631,61 @@ body {
 .app-user {
   min-width: 0;
 }
+/* -------------------------------------------------- interface refresh */
+
+.skeleton {
+  border-radius: 0.55rem;
+  background: linear-gradient(
+    100deg,
+    #e7ece7 20%,
+    #f4f6f3 38%,
+    #e7ece7 56%
+  );
+  background-size: 220% 100%;
+  animation: eist-skeleton-shimmer 1.45s ease-in-out infinite;
+}
+
+.workspace-skeleton-card {
+  min-width: 0;
+  border: 1px solid var(--line);
+  border-radius: 1rem;
+  background: var(--surface);
+  padding: 1.1rem;
+}
+
+.workspace-stat-card {
+  min-width: 0;
+  border: 1px solid var(--line);
+  border-radius: 0.9rem;
+  background: var(--surface);
+  padding: 1rem 1.1rem;
+  box-shadow: 0 1px 2px rgb(20 33 26 / 4%);
+}
+
+.workspace-action-link {
+  display: flex;
+  min-width: 0;
+  min-height: 3.75rem;
+  align-items: center;
+  gap: 0.75rem;
+  border: 1px solid var(--line);
+  border-radius: 0.85rem;
+  background: var(--surface);
+  padding: 0.65rem 0.8rem;
+  transition: border-color 140ms ease, background-color 140ms ease, transform 140ms ease;
+}
+
+.workspace-action-link:hover {
+  border-color: #b9d5c2;
+  background: #fbfdfb;
+  transform: translateY(-1px);
+}
+
+@keyframes eist-skeleton-shimmer {
+  to { background-position: -220% 0; }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .skeleton { animation: none; }
+}
 
