@@ -431,19 +431,36 @@ async function StudentAssignments({ userId }: { userId: string }) {
     : [];
 
   return (
-    <main className="workspace-page mx-auto min-h-screen max-w-4xl px-5 py-8 text-slate-900 sm:px-8 sm:py-10">
+    <main className="workspace-page mx-auto min-h-screen max-w-6xl px-5 py-8 text-slate-900 sm:px-8 sm:py-10">
       <WorkspaceHeader subtitle={`Assignments · ${student.studentNumber}`} />
-      <section className="mt-7">
-        <div className="mb-4">
-          <h1 className="text-xl font-semibold">Your assignments</h1>
-          <p className="mt-1 text-sm text-slate-500">
-            Only assignments for your active class and academic-year
-            enrolments are shown. Late submissions are accepted and marked
-            accordingly.
-          </p>
+      <section className="mt-8">
+        <div className="overflow-hidden rounded-2xl bg-[#073b2a] px-6 py-7 text-white shadow-sm sm:px-8">
+          <div className="flex flex-col justify-between gap-5 sm:flex-row sm:items-end">
+            <div>
+              <p className="text-xs font-semibold uppercase tracking-[0.18em] text-emerald-200">Learning workspace</p>
+              <h1 className="mt-2 text-2xl font-bold tracking-tight sm:text-3xl">Assignment centre</h1>
+              <p className="mt-2 max-w-2xl text-sm leading-6 text-emerald-50/80">
+                View your coursework, submit your work and follow feedback from your lecturers.
+              </p>
+            </div>
+            <div className="rounded-xl border border-white/15 bg-white/10 px-4 py-3 text-sm">
+              <p className="text-emerald-100/70">Student ID</p>
+              <p className="mt-1 font-semibold">{student.studentNumber}</p>
+            </div>
+          </div>
+        </div>
+        <div className="mt-5 grid grid-cols-2 gap-3 lg:grid-cols-4">
+          <div className="rounded-xl border border-slate-200 bg-white p-4 shadow-sm"><p className="text-xs font-medium text-slate-500">Total assignments</p><p className="mt-2 text-2xl font-bold text-slate-900">{assignments.length}</p></div>
+          <div className="rounded-xl border border-slate-200 bg-white p-4 shadow-sm"><p className="text-xs font-medium text-slate-500">Submitted</p><p className="mt-2 text-2xl font-bold text-emerald-700">{assignments.filter((item) => item.submissions[0]).length}</p></div>
+          <div className="rounded-xl border border-slate-200 bg-white p-4 shadow-sm"><p className="text-xs font-medium text-slate-500">Awaiting submission</p><p className="mt-2 text-2xl font-bold text-blue-700">{assignments.filter((item) => !item.submissions[0] && (!item.dueAt || item.dueAt >= now)).length}</p></div>
+          <div className="rounded-xl border border-slate-200 bg-white p-4 shadow-sm"><p className="text-xs font-medium text-slate-500">Past due</p><p className="mt-2 text-2xl font-bold text-amber-700">{assignments.filter((item) => !item.submissions[0] && item.dueAt !== null && item.dueAt < now).length}</p></div>
+        </div>
+        <div className="mb-5 mt-8">
+          <h2 className="text-lg font-bold tracking-tight text-slate-900">Your coursework</h2>
+          <p className="mt-1 text-sm text-slate-500">Only assignments for your active class and academic-year enrolments are shown. Late submissions are accepted and marked accordingly.</p>
         </div>
         {assignments.length ? (
-          <div className="space-y-4">
+          <div className="grid gap-5">
             {assignments.map((assignment) => {
               const submission = assignment.submissions[0];
               const feedback = submission?.feedback[0];
@@ -452,9 +469,9 @@ async function StudentAssignments({ userId }: { userId: string }) {
               return (
                 <article
                   key={assignment.id}
-                  className="rounded-xl border border-slate-200 bg-white p-5 sm:p-6"
+                  className="overflow-hidden rounded-2xl border border-slate-200 bg-white shadow-sm transition-shadow hover:shadow-md"
                 >
-                  <div className="flex flex-wrap items-start justify-between gap-3">
+                  <div className="flex flex-wrap items-start justify-between gap-4 border-b border-slate-100 px-5 py-5 sm:px-7">
                     <div>
                       <h2 className="font-semibold">{assignment.title}</h2>
                       <p className="mt-1 text-sm text-slate-600">
@@ -480,11 +497,12 @@ async function StudentAssignments({ userId }: { userId: string }) {
                       <StatusBadge status="Not started" />
                     )}
                   </div>
-                  <div className="mt-4 whitespace-pre-wrap rounded-lg bg-slate-50 p-4 text-sm leading-6 text-slate-700">
+                  <div className="px-5 pb-6 sm:px-7">
+                  <div className="whitespace-pre-wrap rounded-xl border border-slate-100 bg-slate-50/80 p-4 text-sm leading-7 text-slate-700">
                     {assignment.instructions}
                   </div>
                   {feedback ? (
-                    <div className="mt-4 rounded-lg border border-blue-100 bg-blue-50 p-4">
+                    <div className="mt-4 rounded-xl border border-blue-100 bg-blue-50 p-4">
                       <p className="text-sm font-semibold text-blue-950">
                         Latest feedback
                         {feedback.score !== null
@@ -498,13 +516,14 @@ async function StudentAssignments({ userId }: { userId: string }) {
                       ) : null}
                     </div>
                   ) : null}
-                  <StudentSubmissionForm
+                  <div className="mt-4"><StudentSubmissionForm
                     assignmentId={assignment.id}
                     status={submission?.status}
                     content={submission?.content}
                     submissionId={submission?.id}
                     fileName={submission?.fileName}
-                  />
+                  /></div>
+                  </div>
                 </article>
               );
             })}
@@ -542,7 +561,7 @@ function StatusBadge({ status }: { status: string }) {
 
 function EmptyState({ children }: { children: ReactNode }) {
   return (
-    <p className="mt-3 rounded-xl border border-slate-200 bg-white px-4 py-5 text-sm text-slate-500">
+    <p className="mt-3 rounded-2xl border border-dashed border-slate-300 bg-white px-6 py-10 text-center text-sm text-slate-500">
       {children}
     </p>
   );
