@@ -1,46 +1,26 @@
-
-import {
-  ArrowUpRight,
-  Bell,
-  BookOpen,
-  CalendarCheck,
-  CalendarDays,
-  ClipboardCheck,
-  ClipboardList,
-  FileText,
-  Megaphone,
-  Presentation,
-  Settings2,
-  Users,
-  GraduationCap,
-  BarChart3,
-  type LucideIcon,
-} from "lucide-react";
+import { ArrowRight, CalendarDays } from "lucide-react";
 import Link from "next/link";
 import { redirect } from "next/navigation";
 import { Suspense } from "react";
-
-import { WorkspaceShell } from "@/components/layout/workspace-shell";
+import { WorkspaceHeader } from "@/app/workspace-header";
 import {
   canAccessCalendar,
   getCalendarEvents,
+  type CalendarEvent,
 } from "@/lib/calendar-events";
 import { getCurrentUser } from "@/lib/current-user";
 import { prisma } from "@/lib/prisma";
 
-type DashboardLink = {
-  href: string;
-  label: string;
-  description: string;
-  icon: LucideIcon;
-  enabled: boolean;
-};
+const TIME_ZONE = "Africa/Accra";
+const LOOKAHEAD_DAYS = 14;
 
-type DashboardStats = {
-  students: number;
-  lecturers: number;
-  courses: number;
-  attendanceSessions: number;
+const kindStyles: Record<CalendarEvent["kind"], { label: string; className: string }> = {
+  meeting: { label: "Class", className: "bg-[#e6f3ea] text-[#004b2b]" },
+  attendance: { label: "Attendance", className: "bg-[#e8eef7] text-[#274a7d]" },
+  assignment: { label: "Due", className: "bg-[#fbf0d0] text-[#6b4d00]" },
+  quiz: { label: "Quiz", className: "bg-[#dff1ee] text-[#145e58]" },
+  announcement: { label: "Notice", className: "bg-[#eceeea] text-[#3f4a43]" },
+  presentation: { label: "Presentation", className: "bg-[#f3e6e0] text-[#7a3a1d]" },
 };
 
 export default function Home() {
@@ -53,114 +33,21 @@ export default function Home() {
 
 async function AuthenticatedHome() {
   const user = await getCurrentUser();
-
-  if (!user) {
-    redirect("/login");
-  }
-
-  const isAdministrator = user.roles.includes("ADMINISTRATOR");
-  const isLecturer = user.roles.includes("LECTURER");
-  const isTeachingAssistant = user.roles.includes("TEACHING_ASSISTANT");
-  const isStudent = user.roles.includes("STUDENT");
+  if (!user) redirect("/login");
 
   const now = new Date();
-
-  const upcomingPresentationsPromise = canAccessCalendar(user)
+  const eventsPromise = canAccessCalendar(user)
     ? getCalendarEvents(
         user,
         now,
-        new Date(now.getTime() + 14 * 24 * 60 * 60 * 1000),
-      ).then((events) =>
-        events
-          .filter((event) => event.kind === "presentation")
-          .slice(0, 5),
-      )
-    : Promise.resolve([]);
+        new Date(now.getTime() + LOOKAHEAD_DAYS * 24 * 60 * 60 * 1000),
+      ).catch(() => [] as CalendarEvent[])
+    : Promise.resolve([] as CalendarEvent[]);
 
-  // Administrator statistics are queried only for administrators.
-  const administratorStatsPromise: Promise<DashboardStats | null> =
-    isAdministrator
-      ? Promise.all([
-          prisma.student.count({
-            where: {
-              user: {
-                status: "ACTIVE",
-              },
-              enrollments: {
-                some: {
-                  isActive: true,
-                  academicYear: {
-                    isCurrent: true,
-                  },
-                },
-              },
-            },
-          }),
-
-          prisma.staff.count({
-            where: {
-              user: {
-                status: "ACTIVE",
-                userRoles: {
-                  some: {
-                    role: {
-                      name: "LECTURER",
-                    },
-                  },
-                },
-              },
-            },
-          }),
-
-          prisma.courseOffering.count({
-            where: {
-              academicYear: {
-                isCurrent: true,
-              },
-            },
-          }),
-
-          prisma.attendanceSession.count({
-            where: {
-              courseOffering: {
-                academicYear: {
-                  isCurrent: true,
-                },
-              },
-            },
-          }),
-        ]).then(
-          ([
-            students,
-            lecturers,
-            courses,
-            attendanceSessions,
-          ]) => ({
-            students,
-            lecturers,
-            courses,
-            attendanceSessions,
-          }),
-        )
-      : Promise.resolve(null);
-
-  const [
-    unreadNotifications,
-    recentNotifications,
-    upcomingPresentations,
-    administratorStats,
-  ] = await Promise.all([
-    prisma.notification.count({
-      where: {
-        userId: user.id,
-        readAt: null,
-      },
-    }),
-
+  const [unreadNotifications, recentNotifications, events] = await Promise.all([
+    prisma.notification.count({ where: { userId: user.id, readAt: null } }),
     prisma.notification.findMany({
-      where: {
-        userId: user.id,
-      },
+      where: { userId: user.id },
       select: {
         id: true,
         type: true,
@@ -169,811 +56,302 @@ async function AuthenticatedHome() {
         readAt: true,
         createdAt: true,
       },
-      orderBy: {
-        createdAt: "desc",
-      },
-      take: 3,
+      orderBy: { createdAt: "desc" },
+      take: 5,
     }),
-
-    upcomingPresentationsPromise,
-    administratorStatsPromise,
+    eventsPromise,
   ]);
 
-  const has = (...permissions: string[]) =>
-    permissions.some((permission) =>
-      user.permissions.includes(permission),
-    );
-
-  // Keep permission-based visibility for every dashboard link.
-  const featureLinks: DashboardLink[] = [
-    {
-      href: "/courses",
-      label: "Courses",
-      description:
-        "Explore your course offerings and course information.",
-      icon: BookOpen,
-      enabled: has(
-        "courses.manage",
-        "courses.view.assigned",
-        "courses.view.enrolled",
-      ),
-    },
-    {
-      href: "/attendance",
-      label: "Attendance",
-      description:
-        "View attendance sessions and manage course check-ins.",
-      icon: CalendarCheck,
-      enabled: has(
-        "attendance.manage",
-        "attendance.record",
-        "attendance.view.all",
-        "attendance.view.assigned",
-        "attendance.view.own",
-      ),
-    },
-    {
-      href: "/assignments",
-      label: "Assignments",
-      description:
-        "Create, submit, and review course assignments.",
-      icon: ClipboardList,
-      enabled: has(
-        "assignments.manage",
-        "assignments.manage.assigned",
-        "assignments.submit.own",
-      ),
-    },
-    {
-      href: "/quizzes",
-      label: "Quizzes",
-      description:
-        "Create, take, and review timed course quizzes.",
-      icon: ClipboardCheck,
-      enabled: has(
-        "quizzes.manage",
-        "quizzes.manage.assigned",
-        "quizzes.take.own",
-        "quizzes.results.own",
-        "quizzes.results.assigned",
-        "quizzes.results.all",
-      ),
-    },
-    {
-      href: "/presentations",
-      label: "Presentations",
-      description:
-        "Manage presentation assessments and view your assignments.",
-      icon: Presentation,
-      enabled: has(
-        "presentations.manage",
-        "presentations.manage.assigned",
-        "presentations.view.assigned",
-        "presentations.view.enrolled",
-        "presentations.submit.own",
-        "presentations.grade.assigned",
-        "presentations.results.own",
-      ),
-    },
-    {
-      href: "/materials",
-      label: "Learning materials",
-      description:
-        "Share and access resources for your courses.",
-      icon: FileText,
-      enabled: has(
-        "materials.manage",
-        "materials.manage.assigned",
-        "materials.view.assigned",
-        "materials.view.enrolled",
-      ),
-    },
-    {
-      href: "/calendar",
-      label: "Calendar",
-      description:
-        "Keep track of classes, assessments, and course activity.",
-      icon: CalendarDays,
-      enabled: has(
-        "courses.manage",
-        "courses.view.assigned",
-        "courses.view.enrolled",
-        "attendance.manage",
-        "attendance.record",
-        "attendance.view.all",
-        "attendance.view.assigned",
-        "attendance.view.own",
-        "assignments.manage",
-        "assignments.manage.assigned",
-        "assignments.submit.own",
-        "quizzes.manage",
-        "quizzes.manage.assigned",
-        "quizzes.take.own",
-        "presentations.manage",
-        "presentations.manage.assigned",
-        "presentations.view.assigned",
-        "presentations.view.enrolled",
-        "presentations.submit.own",
-        "presentations.grade.assigned",
-        "presentations.results.own",
-        "announcements.manage",
-        "announcements.manage.assigned",
-        "announcements.view.targeted",
-        "reports.view.all",
-        "reports.view.assigned",
-      ),
-    },
-    {
-      href: "/timetable",
-      label: "Lectures timetable",
-      description:
-        "View the weekly timetable for your current semester.",
-      icon: CalendarDays,
-      enabled: has(
-        "academic.manage",
-        "courses.manage",
-        "courses.view.assigned",
-        "courses.view.enrolled",
-        "attendance.view.all",
-        "attendance.view.assigned",
-        "attendance.view.own",
-      ),
-    },
-    {
-      href: "/reports",
-      label: "Reports",
-      description:
-        "Review learning and course activity reports.",
-      icon: ClipboardList,
-      enabled: has(
-        "reports.view.all",
-        "reports.view.assigned",
-        "reports.view.own",
-      ),
-    },
-    {
-      href: "/analytics",
-      label: "Academic analytics",
-      description:
-        "Review role-scoped attendance and assessment summaries.",
-      icon: BarChart3,
-      enabled: has(
-        "analytics.view.all",
-        "analytics.view.assigned",
-        "analytics.view.own",
-      ),
-    },
-    {
-      href: "/feedback",
-      label: "Course feedback",
-      description:
-        "Share course feedback or respond within your teaching scope.",
-      icon: Megaphone,
-      enabled: has(
-        "feedback.manage",
-        "feedback.manage.assigned",
-        "feedback.submit.own",
-        "feedback.view.assigned",
-        "feedback.view.own",
-      ),
-    },
-    {
-      href: "/announcements",
-      label: "Announcements",
-      description:
-        "Read and share updates for your classroom.",
-      icon: Megaphone,
-      enabled: has(
-        "announcements.manage",
-        "announcements.manage.assigned",
-        "announcements.view.targeted",
-      ),
-    },
-    {
-      href: "/notifications",
-      label: "Notifications",
-      description:
-        unreadNotifications > 0
-          ? `${unreadNotifications} unread update${
-              unreadNotifications === 1 ? "" : "s"
-            } in your inbox.`
-          : "View your classroom updates and activity.",
-      icon: Bell,
-      enabled: true,
-    },
-    {
-      href: "/admin/academics",
-      label: "Academic management",
-      description:
-        "Manage academic years, classes, and course offerings.",
-      icon: Settings2,
-      enabled: has("academic.manage"),
-    },
-    {
-      href: "/admin/users",
-      label: "User accounts",
-      description:
-        "Provision and manage classroom accounts.",
-      icon: Users,
-      enabled: has("users.manage"),
-    },
-  ];
-
-  const visibleLinks = featureLinks.filter(
-    ({ enabled }) => enabled,
-  );
-
-  const navigationLinks = visibleLinks.map(
-    ({ href, label, icon }) => ({
-      href,
-      label,
-      icon,
-    }),
-  );
-
-  const roles = user.roles.map((role) =>
-    role.replaceAll("_", " ").toLowerCase(),
-  );
-
-  const dashboardHeading = isAdministrator
-    ? "Department overview"
-    : isLecturer
-      ? "Teaching workspace"
-      : isTeachingAssistant
-        ? "Teaching support workspace"
-        : isStudent
-          ? "My learning dashboard"
-          : "Your workspace";
-
-  const dashboardDescription = isAdministrator
-    ? "Manage departmental operations and monitor academic activities."
-    : isLecturer
-      ? "Manage your courses, teaching activities and student assessments."
-      : isTeachingAssistant
-        ? "Support teaching activities and access your assigned academic tasks."
-        : isStudent
-          ? "Access your courses, learning materials and academic activities."
-          : "Access your learning and academic workspace.";
-
-  // Group administrator shortcuts without changing permission filtering.
-  const administrationLinks = visibleLinks.filter(({ href }) =>
-    ["/admin/academics", "/admin/users"].includes(href),
-  );
-
-  const academicDeliveryLinks = visibleLinks.filter(({ href }) =>
-    [
-      "/courses",
-      "/attendance",
-      "/assignments",
-      "/quizzes",
-      "/presentations",
-      "/materials",
-      "/announcements",
-      "/calendar",
-      "/timetable",
-    ].includes(href),
-  );
-
-  const monitoringLinks = visibleLinks.filter(({ href }) =>
-    [
-      "/reports",
-      "/analytics",
-      "/feedback",
-      "/notifications",
-    ].includes(href),
-  );
+  const upcoming = events
+    .filter((event) => event.startsAt.getTime() >= now.getTime() - 60 * 60 * 1000)
+    .sort((a, b) => a.startsAt.getTime() - b.startsAt.getTime());
+  const weekEnd = now.getTime() + 7 * 24 * 60 * 60 * 1000;
+  const thisWeek = upcoming.filter((event) => event.startsAt.getTime() <= weekEnd);
+  const nextUp = upcoming[0];
+  const days = groupByDay(upcoming.slice(0, 10), now);
+  const roles = user.roles.map((role) => role.replaceAll("_", " ").toLowerCase());
 
   return (
-    <WorkspaceShell
-      links={navigationLinks}
-      firstName={user.firstName}
-      lastName={user.lastName}
-      email={user.email}
-      roles={roles}
-      unreadNotifications={unreadNotifications}
-    >
-      {/* Dashboard heading */}
-      <div className="mb-7 flex flex-wrap items-end justify-between gap-4">
-        <div>
-          <p className="text-xs font-semibold uppercase tracking-[0.16em] text-[#006b3f]">
-            EIST Classroom
-          </p>
+    <main className="workspace-page">
+      <WorkspaceHeader subtitle="Dashboard" />
 
-          <h1 className="mt-2 text-2xl font-bold tracking-tight text-slate-900 sm:text-3xl">
-            {dashboardHeading}
-          </h1>
-
-          <p className="mt-2 max-w-2xl text-sm leading-6 text-slate-500">
-            {dashboardDescription}
-          </p>
-        </div>
-
-        {isAdministrator && (
-          <div className="flex items-center gap-2 rounded-lg border border-[#dcebe0] bg-[#f0f8f2] px-3 py-2 text-xs font-medium text-[#006b3f]">
-            <span className="size-2 rounded-full bg-[#16834f]" />
-            Administrator access
-          </div>
-        )}
-      </div>
-
-      {/* Administrator statistics */}
-      {isAdministrator && administratorStats && (
-        <section
-          aria-label="Department statistics"
-          className="mb-8"
-        >
-          <div className="mb-4 flex items-center justify-between">
-            <div>
-              <h2 className="text-sm font-semibold text-slate-900">
-                Department at a glance
-              </h2>
-              <p className="mt-1 text-xs text-slate-500">
-                Current academic year overview
-              </p>
-            </div>
-          </div>
-
-          <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 2xl:grid-cols-4">
-            <StatCard
-              label="Active students"
-              value={administratorStats.students}
-              icon={Users}
-              description="Currently enrolled students"
-            />
-
-            <StatCard
-              label="Active lecturers"
-              value={administratorStats.lecturers}
-              icon={GraduationCap}
-              description="Lecturers with active accounts"
-            />
-
-            <StatCard
-              label="Course offerings"
-              value={administratorStats.courses}
-              icon={BookOpen}
-              description="Current academic year"
-            />
-
-            <StatCard
-              label="Attendance sessions"
-              value={administratorStats.attendanceSessions}
-              icon={CalendarCheck}
-              description="Current academic year"
-            />
-          </div>
-        </section>
-      )}
-
-      {/* Administrator dashboard sections */}
-      {isAdministrator ? (
-        <div className="space-y-8">
-          <DashboardSection
-            title="Department administration"
-            description="Manage the academic structure and user access across the department."
-            links={administrationLinks}
-            columns="sm:grid-cols-2"
-          />
-
-          <DashboardSection
-            title="Teaching and learning"
-            description="Access the tools used to deliver and manage academic activities."
-            links={academicDeliveryLinks}
-            columns="sm:grid-cols-2 xl:grid-cols-3"
-          />
-
-          <DashboardSection
-            title="Monitoring and reports"
-            description="Monitor academic performance, review reports and manage feedback."
-            links={monitoringLinks}
-            columns="sm:grid-cols-2 xl:grid-cols-4"
-          />
-        </div>
-      ) : (
-        /* Lecturer, teaching assistant and student dashboard */
-        <DashboardSection
-          title="Your classroom tools"
-          description="Quick access to the features available to your account."
-          links={visibleLinks}
-          columns="sm:grid-cols-2 xl:grid-cols-3 2xl:grid-cols-4"
-        />
-      )}
-
-      {/* Dashboard activity sections */}
-      <div className="mt-8 grid grid-cols-1 gap-5 xl:grid-cols-2">
-        {/* Upcoming presentations */}
-        {upcomingPresentations.length > 0 && (
-          <section
-            aria-labelledby="upcoming-presentations-heading"
-            className="min-w-0 rounded-2xl border border-slate-200 bg-white p-5 shadow-sm"
-          >
-            <div className="mb-4 flex items-center justify-between gap-3">
-              <div>
-                <h2
-                  id="upcoming-presentations-heading"
-                  className="font-semibold text-slate-900"
-                >
-                  Upcoming presentations
-                </h2>
-
-                <p className="mt-1 text-xs text-slate-500">
-                  Your presentation entries over the next 14 days.
-                </p>
-              </div>
-
-              <Link
-                href="/calendar"
-                className="shrink-0 text-sm font-semibold text-[#006b3f] hover:underline"
-              >
-                Calendar
-              </Link>
-            </div>
-
-            <ul className="divide-y divide-slate-100">
-              {upcomingPresentations.map((event) => (
-                <li key={event.id}>
-                  <Link
-                    href={event.href}
-                    className="flex flex-wrap items-center justify-between gap-2 rounded-lg py-3 transition hover:bg-[#f8fbf8]"
-                  >
-                    <span className="min-w-0">
-                      <span className="block text-sm font-semibold text-slate-900">
-                        {event.title}
-                      </span>
-
-                      <span className="mt-1 block text-xs text-slate-500">
-                        {event.course} · {event.description}
-                      </span>
-                    </span>
-
-                    <time
-                      dateTime={event.startsAt.toISOString()}
-                      className="text-xs font-medium text-slate-500"
-                    >
-                      {formatNotificationDate(event.startsAt)} ·{" "}
-                      {formatNotificationTime(event.startsAt)}
-                    </time>
-                  </Link>
-                </li>
-              ))}
-            </ul>
-          </section>
-        )}
-
-        {/* Latest notifications */}
-        {recentNotifications.length > 0 && (
-          <section
-            aria-labelledby="latest-updates-heading"
-            className="min-w-0 rounded-2xl border border-slate-200 bg-white p-5 shadow-sm"
-          >
-            <div className="mb-4 flex items-center justify-between gap-3">
-              <div>
-                <h2
-                  id="latest-updates-heading"
-                  className="font-semibold text-slate-900"
-                >
-                  Latest updates
-                </h2>
-
-                <p className="mt-1 text-xs text-slate-500">
-                  Recent activity from your classroom.
-                </p>
-              </div>
-
-              <Link
-                href="/notifications"
-                className="shrink-0 text-sm font-semibold text-[#006b3f] hover:underline"
-              >
-                View all
-              </Link>
-            </div>
-
-            <ul className="divide-y divide-slate-100">
-              {recentNotifications.map((notification) => (
-                <li key={notification.id}>
-                  <Link
-                    href={notificationDestination(notification.type)}
-                    className="flex items-start gap-3 rounded-lg py-3 transition hover:bg-[#f8fbf8]"
-                  >
-                    <span
-                      aria-hidden="true"
-                      className={`mt-2 size-2 shrink-0 rounded-full ${
-                        notification.readAt
-                          ? "bg-slate-300"
-                          : "bg-[#006b3f]"
-                      }`}
-                    />
-
-                    <span className="min-w-0 flex-1">
-                      <span className="block truncate text-sm font-semibold text-slate-900">
-                        {notification.title}
-                      </span>
-
-                      <span className="mt-1 line-clamp-2 block text-xs leading-5 text-slate-500">
-                        {notification.message}
-                      </span>
-                    </span>
-
-                    <time
-                      dateTime={notification.createdAt.toISOString()}
-                      className="shrink-0 text-xs text-slate-400"
-                    >
-                      {formatNotificationDate(notification.createdAt)}
-                    </time>
-                  </Link>
-                </li>
-              ))}
-            </ul>
-          </section>
-        )}
-      </div>
-    </WorkspaceShell>
-  );
-}
-
-/* Dashboard section */
-function DashboardSection({
-  title,
-  description,
-  links,
-  columns,
-}: {
-  title: string;
-  description: string;
-  links: DashboardLink[];
-  columns: string;
-}) {
-  if (links.length === 0) return null;
-
-  return (
-    <section aria-label={title}>
-      <div className="mb-4">
-        <h2 className="text-base font-semibold tracking-tight text-slate-900">
-          {title}
-        </h2>
-        <p className="mt-1 text-sm text-slate-500">
-          {description}
+      <div className="mb-6">
+        <h1>
+          {greeting(now)}, {user.firstName}
+        </h1>
+        <p className="mt-1 text-sm text-[color:var(--muted)]">
+          {formatLongDate(now)}
+          {roles.length ? <span className="capitalize"> · {roles.join(", ")}</span> : null}
         </p>
       </div>
 
-      <div className={`grid grid-cols-1 gap-4 ${columns}`}>
-        {links.map((link) => (
-          <FeatureCard key={link.href} link={link} />
-        ))}
-      </div>
-    </section>
-  );
-}
-
-/* Dashboard feature card */
-function FeatureCard({ link }: { link: DashboardLink }) {
-  const Icon = link.icon;
-
-  return (
-    <Link
-      href={link.href}
-      className="group flex min-h-[145px] flex-col rounded-2xl border border-slate-200 bg-white p-5 shadow-sm transition duration-200 hover:-translate-y-0.5 hover:border-[#b9dfc5] hover:shadow-md focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#006b3f]"
-    >
-      <div className="flex size-11 items-center justify-center rounded-xl bg-[#e7f4eb] text-[#006b3f] transition group-hover:bg-[#006b3f] group-hover:text-white">
-        <Icon
-          size={22}
-          strokeWidth={1.8}
-          aria-hidden="true"
-        />
-      </div>
-
-      <div className="mt-4 flex items-center justify-between gap-2">
-        <h3 className="text-sm font-semibold text-slate-900">
-          {link.label}
-        </h3>
-
-        <ArrowUpRight
-          size={17}
-          className="shrink-0 text-[#006b3f] opacity-0 transition group-hover:opacity-100"
-          aria-hidden="true"
-        />
-      </div>
-
-      <p className="mt-1 text-xs leading-5 text-slate-500">
-        {link.description}
-      </p>
-    </Link>
-  );
-}
-
-/* Administrator statistic card */
-function StatCard({
-  label,
-  value,
-  icon: Icon,
-  description,
-}: {
-  label: string;
-  value: number;
-  icon: LucideIcon;
-  description: string;
-}) {
-  return (
-    <div className="rounded-2xl border border-slate-200 bg-white p-5 shadow-sm">
-      <div className="flex items-start justify-between gap-3">
-        <div>
-          <p className="text-sm font-medium text-slate-500">
-            {label}
+      <section
+        aria-label="Today at a glance"
+        className="mb-6 grid divide-y divide-[color:var(--line)] overflow-hidden rounded-xl border border-[color:var(--line)] bg-white sm:grid-cols-3 sm:divide-x sm:divide-y-0"
+      >
+        <Link
+          href="/notifications"
+          className="group px-5 py-4 transition-colors hover:bg-[#fafcf9]"
+        >
+          <p className="text-sm text-[color:var(--muted)]">Unread updates</p>
+          <p className="mt-1 text-2xl font-bold tabular-nums">{unreadNotifications}</p>
+          <p className="mt-0.5 text-xs text-[color:var(--muted)] group-hover:text-[#006b3f]">
+            {unreadNotifications === 0 ? "You are all caught up" : "Open your inbox"}
           </p>
-
-          <p className="mt-3 text-3xl font-bold tracking-tight text-slate-900">
-            {value.toLocaleString("en-GH")}
+        </Link>
+        <div className="px-5 py-4">
+          <p className="text-sm text-[color:var(--muted)]">Scheduled this week</p>
+          <p className="mt-1 text-2xl font-bold tabular-nums">{thisWeek.length}</p>
+          <p className="mt-0.5 text-xs text-[color:var(--muted)]">
+            {thisWeek.length === 1 ? "item" : "items"} in the next 7 days
           </p>
         </div>
-
-        <div className="flex size-11 items-center justify-center rounded-xl bg-[#e7f4eb] text-[#006b3f]">
-          <Icon size={22} strokeWidth={1.8} aria-hidden="true" />
+        <div className="min-w-0 px-5 py-4">
+          <p className="text-sm text-[color:var(--muted)]">Next up</p>
+          {nextUp ? (
+            <>
+              <p className="mt-1 truncate text-base font-semibold">{nextUp.title}</p>
+              <p className="mt-0.5 truncate text-xs text-[color:var(--muted)]">
+                {dayLabel(nextUp.startsAt, now)} at {formatTime(nextUp.startsAt)}
+                {nextUp.course ? ` · ${nextUp.course}` : ""}
+              </p>
+            </>
+          ) : (
+            <p className="mt-1 text-base font-semibold text-[color:var(--muted)]">
+              Nothing scheduled
+            </p>
+          )}
         </div>
-      </div>
+      </section>
 
-      <p className="mt-3 text-xs text-slate-500">
-        {description}
-      </p>
-    </div>
+      <div className="grid items-start gap-6 xl:grid-cols-[minmax(0,1.6fr)_minmax(0,1fr)]">
+        <section
+          aria-labelledby="coming-up-heading"
+          className="overflow-hidden rounded-xl border border-[color:var(--line)] bg-white"
+        >
+          <div className="flex items-center justify-between gap-3 px-5 py-4">
+            <div>
+              <h2 id="coming-up-heading" className="text-base font-semibold">
+                Coming up
+              </h2>
+              <p className="mt-0.5 text-xs text-[color:var(--muted)]">
+                Classes, deadlines and assessments for the next {LOOKAHEAD_DAYS} days
+              </p>
+            </div>
+            {canAccessCalendar(user) ? (
+              <Link
+                href="/calendar"
+                className="inline-flex shrink-0 items-center gap-1 rounded-lg px-2.5 py-1.5 text-sm font-semibold text-[#006b3f] hover:bg-[#eff8f2]"
+              >
+                Calendar
+                <ArrowRight size={15} aria-hidden="true" />
+              </Link>
+            ) : null}
+          </div>
+
+          {days.length ? (
+            days.map((day) => (
+              <div key={day.key}>
+                <p className="border-t border-[color:var(--line)] bg-[#f6f8f5] px-5 py-1.5 text-xs font-semibold text-[color:var(--muted)]">
+                  {day.label}
+                </p>
+                {day.events.map((event) => {
+                  const kind = kindStyles[event.kind];
+                  return (
+                    <Link key={event.id} href={event.href} className="day-sheet-row">
+                      <time
+                        dateTime={event.startsAt.toISOString()}
+                        className="pt-0.5 text-sm font-semibold tabular-nums"
+                      >
+                        {formatTime(event.startsAt)}
+                      </time>
+                      <span className="min-w-0">
+                        <span className="flex flex-wrap items-center gap-2">
+                          <span className="truncate text-sm font-semibold">{event.title}</span>
+                          <span className={`kind-chip ${kind.className}`}>{kind.label}</span>
+                        </span>
+                        <span className="mt-0.5 block truncate text-xs text-[color:var(--muted)]">
+                          {[event.course, event.description].filter(Boolean).join(" · ")}
+                        </span>
+                      </span>
+                    </Link>
+                  );
+                })}
+              </div>
+            ))
+          ) : (
+            <div className="border-t border-[color:var(--line)] px-5 py-10 text-center">
+              <span className="mx-auto flex size-10 items-center justify-center rounded-full bg-[#e6f3ea] text-[#006b3f]">
+                <CalendarDays size={20} aria-hidden="true" />
+              </span>
+              <p className="mt-3 text-sm font-semibold">Nothing scheduled</p>
+              <p className="mx-auto mt-1 max-w-xs text-xs leading-5 text-[color:var(--muted)]">
+                Classes, assignment deadlines and quizzes for the next {LOOKAHEAD_DAYS} days
+                will show up here.
+              </p>
+            </div>
+          )}
+        </section>
+
+        <section
+          aria-labelledby="updates-heading"
+          className="overflow-hidden rounded-xl border border-[color:var(--line)] bg-white"
+        >
+          <div className="flex items-center justify-between gap-3 px-5 py-4">
+            <h2 id="updates-heading" className="text-base font-semibold">
+              Latest updates
+            </h2>
+            <Link
+              href="/notifications"
+              className="inline-flex shrink-0 items-center gap-1 rounded-lg px-2.5 py-1.5 text-sm font-semibold text-[#006b3f] hover:bg-[#eff8f2]"
+            >
+              View all
+              <ArrowRight size={15} aria-hidden="true" />
+            </Link>
+          </div>
+          {recentNotifications.length ? (
+            <ul>
+              {recentNotifications.map((notification) => (
+                <li key={notification.id} className="border-t border-[color:var(--line)]">
+                  <Link
+                    href={notificationDestination(notification.type)}
+                    className="flex items-start gap-3 px-5 py-3 transition-colors hover:bg-[#fafcf9]"
+                  >
+                    <span
+                      aria-hidden="true"
+                      className={`mt-1.5 size-2 shrink-0 rounded-full ${
+                        notification.readAt ? "bg-slate-300" : "bg-[#006b3f]"
+                      }`}
+                    />
+                    <span className="min-w-0 flex-1">
+                      <span
+                        className={`block truncate text-sm ${
+                          notification.readAt ? "font-medium" : "font-semibold"
+                        }`}
+                      >
+                        {notification.title}
+                      </span>
+                      <span className="mt-0.5 line-clamp-2 block text-xs leading-5 text-[color:var(--muted)]">
+                        {notification.message}
+                      </span>
+                      <time
+                        dateTime={notification.createdAt.toISOString()}
+                        className="mt-1 block text-xs text-[color:var(--muted)]"
+                      >
+                        {formatShortDate(notification.createdAt)}
+                      </time>
+                    </span>
+                  </Link>
+                </li>
+              ))}
+            </ul>
+          ) : (
+            <p className="border-t border-[color:var(--line)] px-5 py-8 text-center text-sm text-[color:var(--muted)]">
+              No updates yet. New assignments, quizzes and announcements will appear here.
+            </p>
+          )}
+        </section>
+      </div>
+    </main>
   );
 }
 
-/* Dashboard skeleton loading screen */
 function WorkspaceLoading() {
   return (
-    <div className="min-h-screen bg-[#f1f4f7]">
-      {/* Desktop sidebar skeleton */}
-      <aside className="fixed inset-y-0 left-0 hidden w-[260px] border-r border-slate-200 bg-white p-6 lg:block">
-        <div className="mb-10 flex items-center gap-3">
-          <div className="size-10 animate-pulse rounded-xl bg-slate-200" />
-          <div className="h-4 w-32 animate-pulse rounded bg-slate-200" />
-        </div>
-
-        <div className="space-y-4">
-          {Array.from({ length: 10 }).map((_, index) => (
-            <div key={index} className="flex items-center gap-3">
-              <div className="size-5 animate-pulse rounded bg-slate-200" />
-              <div className="h-3 w-28 animate-pulse rounded bg-slate-200" />
-            </div>
-          ))}
-        </div>
-      </aside>
-
-      <div className="lg:pl-[260px]">
-        {/* Topbar skeleton */}
-        <header className="flex h-20 items-center justify-between bg-[#004b2b] px-6">
-          <div className="h-4 w-40 animate-pulse rounded bg-white/20" />
-
-          <div className="flex items-center gap-4">
-            <div className="size-9 animate-pulse rounded-full bg-white/20" />
-            <div className="size-9 animate-pulse rounded-full bg-white/20" />
-          </div>
-        </header>
-
-        <main className="space-y-8 px-4 py-6 sm:px-7">
-          {/* Heading skeleton */}
-          <div className="space-y-3">
-            <div className="h-3 w-28 animate-pulse rounded bg-slate-200" />
-            <div className="h-8 w-64 animate-pulse rounded bg-slate-200" />
-            <div className="h-4 w-80 max-w-full animate-pulse rounded bg-slate-200" />
-          </div>
-
-          {/* Statistics skeleton */}
-          <section>
-            <div className="mb-4 h-4 w-40 animate-pulse rounded bg-slate-200" />
-
-            <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 2xl:grid-cols-4">
-              {Array.from({ length: 4 }).map((_, index) => (
-                <div
-                  key={index}
-                  className="animate-pulse rounded-2xl border border-slate-200 bg-white p-5"
-                >
-                  <div className="h-3 w-28 rounded bg-slate-200" />
-                  <div className="mt-4 h-8 w-16 rounded bg-slate-200" />
-                  <div className="mt-4 h-3 w-36 rounded bg-slate-100" />
-                </div>
-              ))}
-            </div>
-          </section>
-
-          {/* Dashboard section skeletons */}
-          {Array.from({ length: 3 }).map((_, sectionIndex) => (
-            <section key={sectionIndex}>
-              <div className="mb-4 space-y-2">
-                <div className="h-4 w-44 animate-pulse rounded bg-slate-200" />
-                <div className="h-3 w-72 max-w-full animate-pulse rounded bg-slate-100" />
-              </div>
-
-              <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 xl:grid-cols-3">
-                {Array.from({ length: sectionIndex === 0 ? 2 : 3 }).map(
-                  (_, cardIndex) => (
-                    <div
-                      key={cardIndex}
-                      className="min-h-[145px] animate-pulse rounded-2xl border border-slate-200 bg-white p-5"
-                    >
-                      <div className="size-11 rounded-xl bg-slate-200" />
-                      <div className="mt-5 h-4 w-32 rounded bg-slate-200" />
-                      <div className="mt-3 h-3 w-full rounded bg-slate-100" />
-                      <div className="mt-2 h-3 w-2/3 rounded bg-slate-100" />
-                    </div>
-                  ),
-                )}
-              </div>
-            </section>
-          ))}
-
-          {/* Activity skeleton */}
-          <section className="grid grid-cols-1 gap-5 xl:grid-cols-2">
-            {Array.from({ length: 2 }).map((_, index) => (
-              <div
-                key={index}
-                className="animate-pulse rounded-2xl border border-slate-200 bg-white p-5"
-              >
-                <div className="mb-5 h-5 w-44 rounded bg-slate-200" />
-
-                {Array.from({ length: 3 }).map((_, row) => (
-                  <div
-                    key={row}
-                    className="flex items-center gap-3 border-t border-slate-100 py-4"
-                  >
-                    <div className="size-9 rounded-full bg-slate-200" />
-
-                    <div className="flex-1 space-y-2">
-                      <div className="h-3 w-2/3 rounded bg-slate-200" />
-                      <div className="h-3 w-1/2 rounded bg-slate-100" />
-                    </div>
-                  </div>
-                ))}
-              </div>
-            ))}
-          </section>
-        </main>
-      </div>
-    </div>
+    <main className="workspace-page" aria-busy="true">
+      <p className="text-sm text-[color:var(--muted)]">Loading your workspace...</p>
+    </main>
   );
 }
 
-/* Notification destination helper */
 function notificationDestination(type: string) {
   switch (type) {
     case "ASSIGNMENT":
       return "/assignments";
-
     case "QUIZ":
       return "/quizzes";
-
     case "GENERAL":
       return "/materials";
-
     case "FEEDBACK":
       return "/feedback";
-
     case "PRESENTATION":
       return "/presentations";
-
     case "ATTENDANCE":
       return "/attendance";
-
     case "ANNOUNCEMENT":
       return "/announcements";
-
     default:
       return "/notifications";
   }
 }
 
-/* Date formatting helpers */
-function formatNotificationDate(value: Date) {
-  return new Intl.DateTimeFormat("en-GH", {
-    dateStyle: "medium",
-    timeZone: "Africa/Accra",
+function dateKey(value: Date) {
+  return new Intl.DateTimeFormat("en-CA", { timeZone: TIME_ZONE }).format(value);
+}
+
+function greeting(now: Date) {
+  const hour = Number(
+    new Intl.DateTimeFormat("en-GB", {
+      hour: "2-digit",
+      hourCycle: "h23",
+      timeZone: TIME_ZONE,
+    }).format(now),
+  );
+  if (hour < 12) return "Good morning";
+  if (hour < 17) return "Good afternoon";
+  return "Good evening";
+}
+
+function dayLabel(value: Date, now: Date) {
+  const key = dateKey(value);
+  if (key === dateKey(now)) return "Today";
+  if (key === dateKey(new Date(now.getTime() + 24 * 60 * 60 * 1000))) return "Tomorrow";
+  return new Intl.DateTimeFormat("en-GB", {
+    weekday: "long",
+    day: "numeric",
+    month: "long",
+    timeZone: TIME_ZONE,
   }).format(value);
 }
 
-function formatNotificationTime(value: Date) {
-  return new Intl.DateTimeFormat("en-GH", {
+function groupByDay(events: CalendarEvent[], now: Date) {
+  const groups: { key: string; label: string; events: CalendarEvent[] }[] = [];
+  for (const event of events) {
+    const key = dateKey(event.startsAt);
+    let group = groups.find((candidate) => candidate.key === key);
+    if (!group) {
+      group = { key, label: dayLabel(event.startsAt, now), events: [] };
+      groups.push(group);
+    }
+    group.events.push(event);
+  }
+  return groups;
+}
+
+function formatLongDate(value: Date) {
+  return new Intl.DateTimeFormat("en-GB", {
+    weekday: "long",
+    day: "numeric",
+    month: "long",
+    year: "numeric",
+    timeZone: TIME_ZONE,
+  }).format(value);
+}
+
+function formatShortDate(value: Date) {
+  return new Intl.DateTimeFormat("en-GB", {
+    day: "numeric",
+    month: "short",
     hour: "2-digit",
     minute: "2-digit",
-    timeZone: "Africa/Accra",
+    timeZone: TIME_ZONE,
+  }).format(value);
+}
+
+function formatTime(value: Date) {
+  return new Intl.DateTimeFormat("en-GB", {
+    hour: "2-digit",
+    minute: "2-digit",
+    timeZone: TIME_ZONE,
   }).format(value);
 }

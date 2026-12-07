@@ -318,7 +318,25 @@ async function StaffQuizzes({
     <main className="workspace-page mx-auto min-h-screen max-w-6xl px-5 py-8 text-slate-900 sm:px-8 sm:py-10">
       <WorkspaceHeader subtitle="Quiz management" />
       <div className="mt-7 grid gap-6">
-        <CreateQuizForm offerings={offerings} materials={materials} />
+        <details className="group rounded-xl border border-[color:var(--line)] bg-white">
+          <summary className="flex cursor-pointer list-none items-center justify-between gap-3 px-5 py-4 [&::-webkit-details-marker]:hidden">
+            <span>
+              <span className="block text-sm font-semibold">Create a quiz</span>
+              <span className="mt-0.5 block text-xs text-[color:var(--muted)]">
+                Build a timed quiz by hand or draft one with AI.
+              </span>
+            </span>
+            <span className="shrink-0 rounded-lg border border-[color:var(--line-strong)] px-3 py-1.5 text-sm font-semibold text-[#006b3f] group-open:hidden">
+              New quiz
+            </span>
+            <span className="hidden shrink-0 rounded-lg px-3 py-1.5 text-sm font-semibold text-[color:var(--muted)] group-open:inline">
+              Close
+            </span>
+          </summary>
+          <div className="border-t border-[color:var(--line)] p-3 sm:p-4">
+            <CreateQuizForm offerings={offerings} materials={materials} />
+          </div>
+        </details>
         <section>
           <div className="mb-4">
             <h1 className="text-xl font-semibold">Quizzes and results</h1>

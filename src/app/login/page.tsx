@@ -1,6 +1,6 @@
 import { redirect } from "next/navigation";
 import { Suspense } from "react";
-import { BookOpenCheck, GraduationCap } from "lucide-react";
+import { BookOpen, CalendarCheck, ClipboardCheck, GraduationCap } from "lucide-react";
 import { LoginForm } from "@/app/login/login-form";
 import { getCurrentUser } from "@/lib/current-user";
 
@@ -12,7 +12,7 @@ export default function LoginPage(props: LoginPageProps) {
   return (
     <Suspense
       fallback={
-        <main className="flex min-h-screen items-center justify-center bg-[#fbfaf5] px-5">
+        <main className="flex min-h-screen items-center justify-center bg-[#f3f5f2] px-5">
           <p className="text-sm text-slate-500">Loading sign in...</p>
         </main>
       }
@@ -35,64 +35,78 @@ async function LoginPageContent({ searchParams }: LoginPageProps) {
   }
 
   return (
-    <main className="relative flex min-h-screen items-center justify-center overflow-hidden bg-[radial-gradient(ellipse_at_76%_10%,_rgba(244,231,184,0.4),_transparent_42%),#fbfaf5] px-4 py-8 sm:px-6 lg:py-12">
-      <div
-        aria-hidden="true"
-        className="pointer-events-none absolute inset-0 opacity-55 [background-image:radial-gradient(circle,_#e7e3d6_1.5px,_transparent_1.7px)] [background-size:27px_27px] [mask-image:linear-gradient(110deg,#000,transparent_43%,transparent_68%,#000)]"
-      />
-      <div className="relative grid w-full max-w-6xl overflow-hidden rounded-[1.25rem] border border-[#e7e2d4] bg-white shadow-[0_24px_70px_-38px_rgba(0,66,38,0.3)] md:min-h-[600px] md:grid-cols-2">
-        <section className="relative flex min-h-[250px] flex-col items-center justify-center overflow-hidden bg-gradient-to-br from-[#006b3f] to-[#004b2b] px-7 py-9 text-center sm:px-12 md:min-h-0 md:px-14">
-          <div
-            aria-hidden="true"
-            className="pointer-events-none absolute inset-0 opacity-30 [background-image:radial-gradient(circle,_#e8c85b_1.3px,_transparent_1.6px)] [background-position:0_0] [background-size:24px_24px] [mask-image:linear-gradient(145deg,#000,transparent_70%)]"
-          />
-          <div className="relative z-10 flex size-[76px] items-center justify-center rounded-[1.6rem] border border-[#f2d879]/70 bg-[#fffdf5] text-[#006b3f] shadow-[0_12px_30px_-18px_rgba(0,35,20,0.55)]">
-            <GraduationCap size={42} strokeWidth={1.7} aria-hidden="true" />
-          </div>
-          <div className="relative z-10 mt-6">
-            <p className="text-xs font-bold uppercase tracking-[0.24em] text-[#f2d879]">
-              EIST
-            </p>
-            <h1 className="mt-1 text-2xl font-bold tracking-tight text-white sm:text-[1.7rem]">
-              EIST Classroom
-            </h1>
-            <p className="mx-auto mt-4 max-w-md text-sm leading-6 text-emerald-50 sm:text-base sm:leading-7">
-              A shared space for courses, assessments, attendance, and the
-              people who make learning happen.
-            </p>
-          </div>
-          <div className="relative z-10 mt-6 hidden items-center gap-2 text-xs font-medium text-[#f2d879] sm:flex md:mt-10">
-            <BookOpenCheck size={15} aria-hidden="true" className="text-[#f2d879]" />
-            Learn, teach, grow
-          </div>
-        </section>
+    <main className="grid min-h-screen bg-white lg:grid-cols-[minmax(0,5fr)_minmax(0,6fr)]">
+      <section className="hidden flex-col justify-between bg-[#0e2a1c] p-12 text-white lg:flex xl:p-16">
+        <div className="flex items-center gap-3">
+          <span className="flex size-10 items-center justify-center rounded-lg bg-[#d6ad2b] text-[#3d3005]">
+            <GraduationCap size={22} strokeWidth={1.9} aria-hidden="true" />
+          </span>
+          <span className="text-lg font-bold tracking-tight">EIST Classroom</span>
+        </div>
 
-        <section className="flex items-center justify-center px-6 py-10 sm:px-10 md:px-12 lg:px-14">
-          <div className="w-full max-w-md">
-            <div className="mb-8 text-center">
-              <p className="mb-2 text-[1.35rem] font-bold tracking-tight text-[#006b3f]">
-                Welcome back
-              </p>
-              <h2 className="text-sm font-normal text-slate-500 sm:text-base">
-                Sign in to continue to your classroom
-              </h2>
-            </div>
-            {notice ? (
-              <p
-                role="status"
-                className="mb-5 rounded-lg bg-amber-50 px-3.5 py-3 text-sm text-amber-900"
-              >
-                {notice}
-              </p>
-            ) : null}
-            <LoginForm />
-            <p className="mt-8 text-center text-xs leading-5 text-slate-500">
-              Accounts are provided by your EIST administrator. Public
-              registration is unavailable.
-            </p>
+        <div className="max-w-md">
+          <h1 className="text-4xl font-bold leading-[1.15] tracking-tight xl:text-[2.6rem]">
+            Everything for your classes, in one place.
+          </h1>
+          <ul className="mt-9 space-y-5 text-[0.95rem] leading-6 text-[#c4d6ca]">
+            <li className="flex gap-4">
+              <BookOpen size={20} className="mt-0.5 shrink-0 text-[#d6ad2b]" aria-hidden="true" />
+              <span>
+                <strong className="block font-semibold text-white">Courses and materials</strong>
+                Notes, readings and discussions for every course you take or teach.
+              </span>
+            </li>
+            <li className="flex gap-4">
+              <ClipboardCheck size={20} className="mt-0.5 shrink-0 text-[#d6ad2b]" aria-hidden="true" />
+              <span>
+                <strong className="block font-semibold text-white">Assignments and assessments</strong>
+                Timed quizzes, presentations and grading with clear deadlines.
+              </span>
+            </li>
+            <li className="flex gap-4">
+              <CalendarCheck size={20} className="mt-0.5 shrink-0 text-[#d6ad2b]" aria-hidden="true" />
+              <span>
+                <strong className="block font-semibold text-white">Attendance and timetable</strong>
+                Your weekly schedule, check-ins and announcements together.
+              </span>
+            </li>
+          </ul>
+        </div>
+
+        <p className="text-sm text-[#86a091]">
+          EIST, KNUST
+        </p>
+      </section>
+
+      <section className="flex items-center justify-center bg-[#f3f5f2] px-6 py-12 lg:bg-white">
+        <div className="w-full max-w-sm">
+          <div className="mb-8 flex items-center gap-3 lg:hidden">
+            <span className="flex size-10 items-center justify-center rounded-lg bg-[#0e2a1c] text-[#d6ad2b]">
+              <GraduationCap size={22} strokeWidth={1.9} aria-hidden="true" />
+            </span>
+            <span className="text-lg font-bold tracking-tight text-[#0e2a1c]">EIST Classroom</span>
           </div>
-        </section>
-      </div>
+          <h2 className="text-2xl font-bold tracking-tight text-[#14211a]">Sign in</h2>
+          <p className="mt-1.5 text-sm text-[#5a6860]">
+            Use the account your administrator created for you.
+          </p>
+          {notice ? (
+            <p
+              role="status"
+              className="mt-6 rounded-lg border border-amber-200 bg-amber-50 px-3.5 py-3 text-sm text-amber-900"
+            >
+              {notice}
+            </p>
+          ) : null}
+          <div className="mt-6">
+            <LoginForm />
+          </div>
+          <p className="mt-8 text-xs leading-5 text-[#5a6860]">
+            Public registration is unavailable. If you cannot sign in, contact your
+            EIST administrator.
+          </p>
+        </div>
+      </section>
     </main>
   );
 }
