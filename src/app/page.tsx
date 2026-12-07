@@ -68,7 +68,6 @@ async function AuthenticatedHome() {
     .sort((a, b) => a.startsAt.getTime() - b.startsAt.getTime());
   const weekEnd = now.getTime() + 7 * 24 * 60 * 60 * 1000;
   const thisWeek = upcoming.filter((event) => event.startsAt.getTime() <= weekEnd);
-  const nextUp = upcoming[0];
   const days = groupByDay(upcoming.slice(0, 6), now);
   const roles = user.roles.map((role) => role.replaceAll("_", " ").toLowerCase());
   const isAdmin = user.permissions.includes("users.manage") || user.permissions.includes("academic.manage");
