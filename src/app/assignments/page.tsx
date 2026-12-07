@@ -190,8 +190,7 @@ async function StaffAssignments({
                       </p>
                     ) : null}
                   </div>
-                  <div className="px-5 pb-5 sm:px-7">
-                  <div className="whitespace-pre-wrap rounded-xl border border-slate-100 bg-slate-50/80 p-4 text-sm leading-7 text-slate-700">
+                  <div className="mt-4 whitespace-pre-wrap rounded-lg bg-slate-50 p-4 text-sm leading-6 text-slate-700">
                     {assignment.instructions}
                   </div>
                   {!assignment.publishedAt ? (
@@ -421,7 +420,8 @@ async function StudentAssignments({ userId }: { userId: string }) {
                       <StatusBadge status="Not started" />
                     )}
                   </div>
-                  <div className="mt-4 whitespace-pre-wrap rounded-lg bg-slate-50 p-4 text-sm leading-6 text-slate-700">
+                  <div className="px-5 pb-6 sm:px-7">
+                  <div className="whitespace-pre-wrap rounded-xl border border-slate-100 bg-slate-50/80 p-4 text-sm leading-7 text-slate-700">
                     {assignment.instructions}
                   </div>
                   {feedback ? (
