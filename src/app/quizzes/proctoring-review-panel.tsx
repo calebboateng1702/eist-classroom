@@ -15,8 +15,6 @@ type Snapshot = {
   reviewedBy: { firstName: string; lastName: string } | null;
 };
 
-type WebcamUnavailableEvent = { id: string; createdAt: string };
-
 function readFlags(value: unknown) {
   if (!value || typeof value !== "object" || Array.isArray(value)) return null;
   const flags = value as Record<string, unknown>;
@@ -35,12 +33,11 @@ function formatDate(value: string) {
 
 export function LazyProctoringReviewPanel({
   sessionId,
-  webcamUnavailableEvents,
 }: {
   sessionId: string;
-  webcamUnavailableEvents: WebcamUnavailableEvent[];
 }) {
   const [snapshots, setSnapshots] = useState<Snapshot[]>([]);
+  const [webcamUnavailableEvents, setWebcamUnavailableEvents] = useState<{ id: string; createdAt: string }[]>([]);
   const [loaded, setLoaded] = useState(false);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState("");
@@ -63,6 +60,7 @@ export function LazyProctoringReviewPanel({
         );
       }
       setSnapshots(Array.isArray(payload?.snapshots) ? payload.snapshots : []);
+      setWebcamUnavailableEvents(Array.isArray(payload?.webcamUnavailableEvents) ? payload.webcamUnavailableEvents : []);
       setLoaded(true);
     } catch (caught) {
       setError(caught instanceof Error ? caught.message : "Webcam review data could not be loaded.");
