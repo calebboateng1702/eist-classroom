@@ -13,7 +13,7 @@ if (!secret || Buffer.byteLength(secret) < 32) {
   throw new Error("BETTER_AUTH_SECRET must contain at least 32 bytes.");
 }
 
-const isProduction = process.env.NODE_ENV === "production";
+const isVercelDeployment = process.env.VERCEL === "1";
 const baseURL = process.env.BETTER_AUTH_URL ?? "http://localhost:3000";
 const parsedBaseURL = z.string().url().safeParse(baseURL);
 
@@ -27,8 +27,11 @@ if (authURL.protocol !== "http:" && authURL.protocol !== "https:") {
   throw new Error("BETTER_AUTH_URL must use HTTP or HTTPS.");
 }
 
-if (isProduction && (!process.env.BETTER_AUTH_URL || authURL.protocol !== "https:")) {
-  throw new Error("Production requires BETTER_AUTH_URL to use HTTPS.");
+if (
+  isVercelDeployment &&
+  (!process.env.BETTER_AUTH_URL || authURL.protocol !== "https:")
+) {
+  throw new Error("Vercel deployments require BETTER_AUTH_URL to use HTTPS.");
 }
 
 export const auth = betterAuth({
@@ -140,7 +143,7 @@ export const auth = betterAuth({
     database: {
       generateId: "uuid",
     },
-    useSecureCookies: isProduction,
+    useSecureCookies: isVercelDeployment,
   },
   databaseHooks: {
     session: {
