@@ -5,6 +5,7 @@ import { Public_Sans } from "next/font/google";
 import "./globals.css";
 import { SessionTimeout } from "@/app/session-timeout";
 import { SingleTabGuard } from "@/app/single-tab-guard";
+import { SpeedInsights } from "@vercel/speed-insights/next";
 
 export const metadata: Metadata = {
   title: {
@@ -32,6 +33,7 @@ export default async function RootLayout({ children }: { children: ReactNode }) 
   {children}
   <SessionTimeout />
   <SingleTabGuard />
+  <SpeedInsights />
 </body>
     </html>
   );
