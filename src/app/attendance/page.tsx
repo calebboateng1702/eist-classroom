@@ -236,10 +236,32 @@ async function StaffAttendance({
     ]),
   );
 
+  const openSessions = sessions.filter((session) => session.isOpen).length;
+  const recordedCheckIns = sessions.reduce(
+    (total, session) => total + session.records.length,
+    0,
+  );
+
   return (
-    <main className="workspace-page mx-auto min-h-screen max-w-6xl px-5 py-8 text-slate-900 sm:px-8 sm:py-10">
+    <>
       <WorkspaceHeader subtitle="Attendance management" />
-      <div className="mt-7 grid gap-6 2xl:grid-cols-[minmax(22rem,0.9fr)_minmax(0,1.6fr)] 2xl:items-start">
+      <main className="workspace-page">
+        <div className="mx-auto max-w-[100rem]">
+          <section className="border-b border-[var(--line)] pb-6">
+            <p className="mb-2 text-sm font-semibold text-[var(--brand)]">Class participation</p>
+            <h1>Attendance management</h1>
+            <p className="mt-2 max-w-2xl text-sm leading-6 text-[var(--muted)]">
+              Create attendance sessions, monitor student check-ins and maintain an auditable class register.
+            </p>
+          </section>
+
+          <section aria-label="Attendance overview" className="mt-6 grid gap-3 sm:grid-cols-3">
+            <AttendanceSummary label="Recent sessions" value={String(sessions.length)} detail="Open and last 14 days" />
+            <AttendanceSummary label="Open sessions" value={String(openSessions)} detail="Currently accepting check-ins" />
+            <AttendanceSummary label="Recorded check-ins" value={String(recordedCheckIns)} detail="Across recent sessions" />
+          </section>
+
+          <div className="mt-7 grid gap-6 2xl:grid-cols-[minmax(22rem,0.9fr)_minmax(0,1.6fr)] 2xl:items-start">
         <div id="create-session" className="min-w-0">
           <CreateAttendanceForm offerings={offerings} />
         </div>
@@ -409,8 +431,28 @@ async function StaffAttendance({
             </EmptyState>
           )}
         </section>
-      </div>
-    </main>
+          </div>
+        </div>
+      </main>
+    </>
+  );
+}
+
+function AttendanceSummary({
+  label,
+  value,
+  detail,
+}: {
+  label: string;
+  value: string;
+  detail: string;
+}) {
+  return (
+    <article className="rounded-xl border border-[var(--line)] bg-white p-4 shadow-[0_1px_2px_rgb(20_33_26/4%)]">
+      <p className="text-xs font-medium text-[var(--muted)]">{label}</p>
+      <p className="mt-1 text-2xl font-bold tabular-nums text-[var(--ink)]">{value}</p>
+      <p className="mt-1 text-xs text-[var(--muted)]">{detail}</p>
+    </article>
   );
 }
 
