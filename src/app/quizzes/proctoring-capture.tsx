@@ -139,6 +139,11 @@ export function ProctoringCapture({ sessionId, enabled }: Props) {
           return;
         }
         streamRef.current = stream;
+        stream.getVideoTracks().forEach((track) => {
+          track.addEventListener("ended", () => {
+            if (active) window.dispatchEvent(new Event("eist:webcam-lost"));
+          });
+        });
         const video = videoRef.current;
         if (video) {
           video.srcObject = stream;
@@ -152,6 +157,7 @@ export function ProctoringCapture({ sessionId, enabled }: Props) {
         );
       } catch (error) {
         if (!active) return;
+        window.dispatchEvent(new Event("eist:webcam-lost"));
         setCaptureState("unavailable");
         setMessage(
           "The webcam is unavailable. You can continue the quiz; this will not affect your score.",

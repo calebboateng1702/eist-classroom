@@ -1,7 +1,10 @@
 import { prismaAdapter } from "@better-auth/prisma-adapter";
 import { betterAuth } from "better-auth";
 import { prisma } from "@/lib/prisma";
-import { sendTransactionalAuthEmail } from "@/lib/transactional-email";
+import {
+  sendTransactionalAuthEmail,
+  sendWelcomeEmail,
+} from "@/lib/transactional-email";
 import { z } from "zod";
 
 const secret = process.env.BETTER_AUTH_SECRET;
@@ -57,6 +60,30 @@ export const auth = betterAuth({
     maxPasswordLength: 128,
     revokeSessionsOnPasswordReset: true,
     resetPasswordTokenExpiresIn: 60 * 60,
+    onPasswordReset: async ({ user }) => {
+      const record = await prisma.user.findUnique({
+        where: { id: user.id },
+        select: { mustChangePassword: true, email: true, firstName: true },
+      });
+
+      // A user who still holds a temporary/invited password has just
+      // activated their account: clear the flag and send a welcome email.
+      if (!record?.mustChangePassword) return;
+
+      await prisma.user.update({
+        where: { id: user.id },
+        data: { mustChangePassword: false },
+      });
+
+      try {
+        await sendWelcomeEmail({
+          to: record.email,
+          recipientName: record.firstName,
+        });
+      } catch (error) {
+        console.error("Welcome email failed:", error);
+      }
+    },
     sendResetPassword: async ({ user, url }) => {
       await sendTransactionalAuthEmail({
         to: user.email,
