@@ -127,10 +127,10 @@ if (!user) {
 
   if (session.status !== "IN_PROGRESS") {
     return (
-      <main className="min-h-screen bg-[#00381f] px-5 py-8 text-white sm:px-8 sm:py-10">
+      <main className="min-h-screen bg-slate-50 px-4 py-6 text-slate-900 sm:px-8 sm:py-10">
         <Header />
         <section className="mx-auto mt-8 max-w-3xl overflow-hidden rounded-3xl border border-slate-200 bg-white text-slate-900 shadow-xl">
-          <div className="bg-gradient-to-br from-[#004b2b] via-[#006b3f] to-[#00381f] px-6 py-10 text-center text-white sm:px-10">
+          <div className="bg-[#073b29] px-6 py-10 text-center text-white sm:px-10">
             <p className="text-sm font-bold uppercase tracking-[0.2em] text-[#f2d879]">
               Quiz complete
             </p>
@@ -239,9 +239,9 @@ if (!user) {
   }
 
   return (
-    <main className="min-h-screen bg-[#00381f] px-4 py-5 text-white sm:px-8 sm:py-8">
+    <main className="min-h-screen bg-slate-50 px-4 py-5 text-slate-900 sm:px-8 sm:py-8">
       <Header />
-      <section className="mx-auto mt-8 max-w-4xl">
+      <section className="mx-auto mt-6 max-w-5xl overflow-hidden rounded-3xl border border-slate-200 bg-white p-4 shadow-sm sm:mt-8 sm:p-7">
         <ProctoringCapture
           sessionId={session.id}
           enabled={
@@ -249,7 +249,7 @@ if (!user) {
             session.webcamConsentGiven
           }
         />
-        <div className="mb-6">
+        <div className="mb-6 rounded-2xl bg-[#073b29] px-5 py-5 text-white sm:px-7">
           <p className="text-xs font-bold uppercase tracking-[0.16em] text-[#f2d879]">
             {session.quiz.courseOffering.course.code} ·{" "}
             {session.quiz.courseOffering.academicClass.code} ·{" "}
@@ -259,6 +259,7 @@ if (!user) {
             {session.quiz.title}
           </h1>
         </div>
+        <div className="rounded-3xl bg-gradient-to-br from-[#073b29] to-[#00381f] p-4 shadow-xl sm:p-7">
         <QuizRunner
           key={attemptRecord.id}
           sessionId={session.id}
@@ -276,6 +277,7 @@ if (!user) {
             },
           }}
         />
+        </div>
       </section>
     </main>
   );
@@ -283,16 +285,16 @@ if (!user) {
 
 function Header() {
   return (
-    <header className="flex items-center justify-between">
+    <header className="flex items-center justify-between rounded-2xl bg-[#073b29] px-5 py-4 text-white shadow-sm">
       <div>
-        <Link href="/" className="text-xs font-semibold tracking-wide text-[#f2d879]">
+        <Link href="/" className="text-xs font-bold tracking-[0.16em] text-[#f2d879]">
           EIST CLASSROOM
         </Link>
-        <p className="mt-1 text-sm text-white/65">Solo quiz challenge</p>
+        <p className="mt-1 text-sm text-emerald-50/75">Solo quiz challenge</p>
       </div>
       <Link
         href="/quizzes"
-        className="rounded-lg border border-white/20 px-3 py-2 text-sm font-semibold text-white/90 transition hover:bg-white/10"
+        className="rounded-xl border border-white/25 px-4 py-2.5 text-sm font-semibold text-white transition hover:bg-white/10"
       >
         Quizzes
       </Link>
