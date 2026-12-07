@@ -429,48 +429,88 @@ export async function recordQuizQuestionAnswer(
  * Settles questions whose server deadline has passed (for example after the
  * student closed the browser). Cheap when nothing is overdue.
  */
-export async function expireOverdueQuizQuestions(sessionId: string, userId: string) {
-  const now = new Date();
 
+export async function expireOverdueQuizQuestions(
+  sessionId: string,
+  userId: string,
+) {
   const overdue = await prisma.quizQuestionAttempt.findFirst({
     where: {
       quizSessionId: sessionId,
       submittedAt: null,
-      deadlineAt: { lte: now },
+      deadlineAt: { lte: new Date() },
       quizSession: { userId, status: "IN_PROGRESS" },
     },
     select: { id: true },
   });
+
   if (!overdue) return false;
 
-  try {
-    return await prisma.$transaction(
-      async (transaction) => {
-        let advanced = false;
+  let advanced = false;
 
-        for (let count = 0; count < 30; count += 1) {
+  // Each overdue question gets its own transaction.
+  // This prevents multiple question submissions from accumulating
+  // inside one long-running interactive transaction.
+  for (let count = 0; count < 30; count += 1) {
+    try {
+      const result = await prisma.$transaction(
+        async (transaction) => {
+          const now = new Date();
+
           const session = await transaction.quizSession.findFirst({
-            where: { id: sessionId, userId, status: "IN_PROGRESS" },
-            select: { id: true, currentQuestionIndex: true, questionOrder: true },
-          });
-          if (!session) return advanced;
-
-          const order = z.array(uuidSchema).safeParse(session.questionOrder);
-          const questionId = order.success ? order.data[session.currentQuestionIndex] : null;
-          if (!questionId) {
-            throw new QuizProgressError("This quiz attempt data is invalid. Contact your instructor.");
-          }
-
-          const attempt = await transaction.quizQuestionAttempt.findUnique({
             where: {
-              quizSessionId_questionId: { quizSessionId: session.id, questionId },
+              id: sessionId,
+              userId,
+              status: "IN_PROGRESS",
             },
-            select: { deadlineAt: true, submittedAt: true },
+            select: {
+              id: true,
+              currentQuestionIndex: true,
+              questionOrder: true,
+            },
           });
-          if (!attempt || attempt.submittedAt) {
-            throw new QuizAlreadyHandledError("The current quiz question is unavailable.");
+
+          if (!session) {
+            return { advanced: false, stop: true };
           }
-          if (!isQuizDeadlineExpired(attempt.deadlineAt, now)) return advanced;
+
+          const order = z.array(uuidSchema).safeParse(
+            session.questionOrder,
+          );
+
+          const questionId = order.success
+            ? order.data[session.currentQuestionIndex]
+            : null;
+
+          if (!questionId) {
+            throw new QuizProgressError(
+              "This quiz attempt data is invalid. Contact your instructor.",
+            );
+          }
+
+          const attempt =
+            await transaction.quizQuestionAttempt.findUnique({
+              where: {
+                quizSessionId_questionId: {
+                  quizSessionId: session.id,
+                  questionId,
+                },
+              },
+              select: {
+                deadlineAt: true,
+                submittedAt: true,
+              },
+            });
+
+          if (!attempt || attempt.submittedAt) {
+            throw new QuizAlreadyHandledError(
+              "The current quiz question is unavailable.",
+            );
+          }
+
+          if (!isQuizDeadlineExpired(attempt.deadlineAt, now)) {
+            return { advanced: false, stop: true };
+          }
 
           try {
             await recordQuizQuestionAnswer(transaction, {
@@ -481,20 +521,38 @@ export async function expireOverdueQuizQuestions(sessionId: string, userId: stri
               now,
             });
           } catch (error) {
-            // A video that started uploading in time is still allowed to finish.
-            if (error instanceof QuizVideoPendingError) return advanced;
+            // Allow an in-progress video upload to finish.
+            if (error instanceof QuizVideoPendingError) {
+              return { advanced: false, stop: true };
+            }
+
             throw error;
           }
-          advanced = true;
-        }
 
+          return { advanced: true, stop: false };
+        },
+        {
+          timeout: 20_000,
+          maxWait: 10_000,
+        },
+      );
+
+      if (result.advanced) {
+        advanced = true;
+      }
+
+      if (result.stop) {
         return advanced;
-      },
-      { timeout: 20_000, maxWait: 10_000 },
-    );
-  } catch (error) {
-    // Another request settled the same question first: the state has moved on.
-    if (error instanceof QuizAlreadyHandledError) return true;
-    throw error;
+      }
+    } catch (error) {
+      // Another request may have handled the question first.
+      if (error instanceof QuizAlreadyHandledError) {
+        return true;
+      }
+
+      throw error;
+    }
   }
+
+  return advanced;
 }

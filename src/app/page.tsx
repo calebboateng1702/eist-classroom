@@ -1,8 +1,9 @@
-import { ArrowRight, CalendarDays } from "lucide-react";
+import { ArrowRight, CalendarDays, BookOpen, ClipboardCheck, ClipboardList, Settings2, Users, CalendarCheck } from "lucide-react";
 import Link from "next/link";
 import { redirect } from "next/navigation";
 import { Suspense } from "react";
 import { WorkspaceHeader } from "@/app/workspace-header";
+import { DashboardSkeleton } from "@/components/ui/workspace-skeleton";
 import {
   canAccessCalendar,
   getCalendarEvents,
@@ -25,7 +26,7 @@ const kindStyles: Record<CalendarEvent["kind"], { label: string; className: stri
 
 export default function Home() {
   return (
-    <Suspense fallback={<WorkspaceLoading />}>
+    <Suspense fallback={<DashboardSkeleton />}>
       <AuthenticatedHome />
     </Suspense>
   );
@@ -67,64 +68,121 @@ async function AuthenticatedHome() {
     .sort((a, b) => a.startsAt.getTime() - b.startsAt.getTime());
   const weekEnd = now.getTime() + 7 * 24 * 60 * 60 * 1000;
   const thisWeek = upcoming.filter((event) => event.startsAt.getTime() <= weekEnd);
-  const nextUp = upcoming[0];
-  const days = groupByDay(upcoming.slice(0, 10), now);
+  const days = groupByDay(upcoming.slice(0, 6), now);
   const roles = user.roles.map((role) => role.replaceAll("_", " ").toLowerCase());
+  const isAdmin = user.permissions.includes("users.manage") || user.permissions.includes("academic.manage");
+  const isLecturer = user.permissions.some((permission) =>
+    ["courses.view.assigned", "assignments.manage.assigned", "attendance.record"].includes(permission),
+  );
+  const dashboardLabel = isAdmin ? "Institution overview" : isLecturer ? "Teaching workspace" : user.roles.includes("STUDENT") ? "Learning workspace" : "Your workspace";
+  const dashboardStats = isAdmin
+    ? await Promise.all([
+        prisma.user.count({ where: { status: "ACTIVE" } }),
+        prisma.student.count({ where: { user: { status: "ACTIVE" } } }),
+        prisma.staff.count({ where: { user: { status: "ACTIVE" } } }),
+        prisma.courseOffering.count(),
+      ]).then(([accounts, students, staff, offerings]) => [
+        { label: "Active accounts", value: accounts, href: "/admin/users", hint: "Registered users" },
+        { label: "Students", value: students, href: "/admin/users", hint: "Active student profiles" },
+        { label: "Staff", value: staff, href: "/admin/users", hint: "Active staff profiles" },
+        { label: "Course offerings", value: offerings, href: "/admin/academics", hint: "Courses assigned to classes" },
+      ])
+    : isLecturer
+      ? await Promise.all([
+          prisma.courseStaff.count({ where: { userId: user.id } }),
+          prisma.assignment.count({ where: { courseOffering: { staff: { some: { userId: user.id } } } } }),
+          prisma.quiz.count({ where: { courseOffering: { staff: { some: { userId: user.id } } } } }),
+          prisma.attendanceSession.count({ where: { isOpen: true, courseOffering: { staff: { some: { userId: user.id } } } } }),
+        ]).then(([courses, assignments, quizzes, openAttendance]) => [
+          { label: "Assigned courses", value: courses, href: "/courses", hint: "Your course offerings" },
+          { label: "Assignments", value: assignments, href: "/assignments", hint: "Across your courses" },
+          { label: "Quizzes", value: quizzes, href: "/quizzes", hint: "Across your courses" },
+          { label: "Open attendance", value: openAttendance, href: "/attendance", hint: "Sessions accepting attendance" },
+        ])
+      : user.roles.includes("STUDENT")
+        ? await prisma.student.findUnique({ where: { userId: user.id }, select: { id: true } }).then(async (student) => {
+            if (!student) return [
+              { label: "Enrolled classes", value: 0, href: "/courses", hint: "Your active enrolments" },
+              { label: "Submissions", value: 0, href: "/assignments", hint: "Assignments submitted" },
+              { label: "Attendance records", value: 0, href: "/attendance", hint: "Recorded attendance" },
+              { label: "Unread updates", value: unreadNotifications, href: "/notifications", hint: "New notifications" },
+            ];
+            const [enrolments, submissions, attendance] = await Promise.all([
+              prisma.classEnrollment.count({ where: { studentId: student.id, isActive: true } }),
+              prisma.assignmentSubmission.count({ where: { studentId: student.id, status: { in: ["SUBMITTED", "LATE", "GRADED", "RETURNED"] } } }),
+              prisma.attendanceRecord.count({ where: { studentId: student.id } }),
+            ]);
+            return [
+              { label: "Enrolled classes", value: enrolments, href: "/courses", hint: "Your active enrolments" },
+              { label: "Submissions", value: submissions, href: "/assignments", hint: "Assignments submitted" },
+              { label: "Attendance records", value: attendance, href: "/attendance", hint: "Recorded attendance" },
+              { label: "Unread updates", value: unreadNotifications, href: "/notifications", hint: "New notifications" },
+            ];
+          })
+        : [
+            { label: "Unread updates", value: unreadNotifications, href: "/notifications", hint: "New notifications" },
+            { label: "Scheduled this week", value: thisWeek.length, href: "/calendar", hint: "Upcoming activities" },
+            { label: "Upcoming events", value: upcoming.length, href: "/calendar", hint: "Next 14 days" },
+            { label: "Recent updates", value: recentNotifications.length, href: "/notifications", hint: "Latest notifications" },
+          ];
+  const quickActions = isAdmin
+    ? [
+        { href: "/admin/users", label: "Manage users", icon: Users },
+        { href: "/admin/academics", label: "Academic setup", icon: Settings2 },
+        { href: "/reports", label: "View reports", icon: ClipboardList },
+      ]
+    : isLecturer
+      ? [
+          { href: "/attendance", label: "Record attendance", icon: CalendarCheck },
+          { href: "/assignments", label: "Manage assignments", icon: ClipboardList },
+          { href: "/quizzes", label: "Manage quizzes", icon: ClipboardCheck },
+        ]
+      : [
+          { href: "/courses", label: "My courses", icon: BookOpen },
+          { href: "/assignments", label: "Assignments", icon: ClipboardList },
+          { href: "/calendar", label: "My timetable", icon: CalendarDays },
+        ];
 
   return (
     <main className="workspace-page">
       <WorkspaceHeader subtitle="Dashboard" />
 
-      <div className="mb-6">
-        <h1>
-          {greeting(now)}, {user.firstName}
-        </h1>
-        <p className="mt-1 text-sm text-[color:var(--muted)]">
-          {formatLongDate(now)}
-          {roles.length ? <span className="capitalize"> · {roles.join(", ")}</span> : null}
-        </p>
+      <div className="mb-6 flex flex-wrap items-end justify-between gap-3">
+        <div>
+          <p className="mb-1 text-xs font-semibold text-[#006b3f]">{dashboardLabel}</p>
+          <h1>{greeting(now)}, {user.firstName}</h1>
+          <p className="mt-1 text-sm text-[color:var(--muted)]">
+            {formatLongDate(now)}
+            {roles.length ? <span className="capitalize"> · {roles.join(", ")}</span> : null}
+          </p>
+        </div>
+        <Link href="/calendar" className="inline-flex items-center gap-2 rounded-lg border border-[color:var(--line)] bg-white px-3 py-2 text-sm font-semibold text-[#006b3f] hover:bg-[#eff8f2]">
+          View calendar <ArrowRight size={15} aria-hidden="true" />
+        </Link>
       </div>
 
-      <section
-        aria-label="Today at a glance"
-        className="mb-6 grid divide-y divide-[color:var(--line)] overflow-hidden rounded-xl border border-[color:var(--line)] bg-white sm:grid-cols-3 sm:divide-x sm:divide-y-0"
-      >
-        <Link
-          href="/notifications"
-          className="group px-5 py-4 transition-colors hover:bg-[#fafcf9]"
-        >
-          <p className="text-sm text-[color:var(--muted)]">Unread updates</p>
-          <p className="mt-1 text-2xl font-bold tabular-nums">{unreadNotifications}</p>
-          <p className="mt-0.5 text-xs text-[color:var(--muted)] group-hover:text-[#006b3f]">
-            {unreadNotifications === 0 ? "You are all caught up" : "Open your inbox"}
-          </p>
-        </Link>
-        <div className="px-5 py-4">
-          <p className="text-sm text-[color:var(--muted)]">Scheduled this week</p>
-          <p className="mt-1 text-2xl font-bold tabular-nums">{thisWeek.length}</p>
-          <p className="mt-0.5 text-xs text-[color:var(--muted)]">
-            {thisWeek.length === 1 ? "item" : "items"} in the next 7 days
-          </p>
-        </div>
-        <div className="min-w-0 px-5 py-4">
-          <p className="text-sm text-[color:var(--muted)]">Next up</p>
-          {nextUp ? (
-            <>
-              <p className="mt-1 truncate text-base font-semibold">{nextUp.title}</p>
-              <p className="mt-0.5 truncate text-xs text-[color:var(--muted)]">
-                {dayLabel(nextUp.startsAt, now)} at {formatTime(nextUp.startsAt)}
-                {nextUp.course ? ` · ${nextUp.course}` : ""}
-              </p>
-            </>
-          ) : (
-            <p className="mt-1 text-base font-semibold text-[color:var(--muted)]">
-              Nothing scheduled
-            </p>
-          )}
-        </div>
+      <section aria-label="Workspace overview" className="mb-5 grid grid-cols-2 gap-3 xl:grid-cols-4">
+        {dashboardStats.map((stat) => (
+          <Link key={stat.label} href={stat.href} className="workspace-stat-card group transition-colors hover:border-[#b9d5c2] hover:bg-[#fafcf9]">
+            <p className="text-xs font-medium text-[color:var(--muted)]">{stat.label}</p>
+            <p className="mt-2 text-2xl font-bold tabular-nums tracking-tight">{stat.value.toLocaleString("en-GH")}</p>
+            <p className="mt-1 truncate text-xs text-[color:var(--muted)] group-hover:text-[#006b3f]">{stat.hint}</p>
+          </Link>
+        ))}
       </section>
 
-      <div className="grid items-start gap-6 xl:grid-cols-[minmax(0,1.6fr)_minmax(0,1fr)]">
+      <section aria-label="Quick actions" className="mb-5 grid grid-cols-1 gap-2 sm:grid-cols-3">
+        {quickActions.map(({ href, label, icon: Icon }) => (
+          <Link key={href} href={href} className="workspace-action-link">
+            <span className="flex size-9 shrink-0 items-center justify-center rounded-lg bg-[#e6f3ea] text-[#006b3f]">
+              <Icon size={18} aria-hidden="true" />
+            </span>
+            <span className="min-w-0 flex-1 text-sm font-semibold">{label}</span>
+            <ArrowRight size={15} className="shrink-0 text-[color:var(--muted)]" aria-hidden="true" />
+          </Link>
+        ))}
+      </section>
+      <div className="grid items-start gap-5 xl:grid-cols-[minmax(0,1.6fr)_minmax(18rem,1fr)]">
         <section
           aria-labelledby="coming-up-heading"
           className="overflow-hidden rounded-xl border border-[color:var(--line)] bg-white"
@@ -252,14 +310,6 @@ async function AuthenticatedHome() {
           )}
         </section>
       </div>
-    </main>
-  );
-}
-
-function WorkspaceLoading() {
-  return (
-    <main className="workspace-page" aria-busy="true">
-      <p className="text-sm text-[color:var(--muted)]">Loading your workspace...</p>
     </main>
   );
 }

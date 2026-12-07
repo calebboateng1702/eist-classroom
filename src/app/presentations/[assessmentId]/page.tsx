@@ -193,7 +193,8 @@ async function PresentationAssessmentContent({
         All presentation assessments
       </Link>
 
-      <header className="mt-5 rounded-2xl border border-slate-200 bg-white p-5 sm:p-7">
+      <header className="mt-5 overflow-hidden rounded-2xl border border-[color:var(--line)] bg-white shadow-sm">
+        <div className="flex flex-wrap items-start justify-between gap-5 p-5 sm:p-7">
         <div className="flex flex-wrap items-start justify-between gap-4">
           <div className="min-w-0">
             <p className="text-xs font-semibold uppercase tracking-[0.12em] text-[#006b3f]">
@@ -243,11 +244,12 @@ async function PresentationAssessmentContent({
             {assessment.entries.length === 1 ? "y" : "ies"}
           </span>
         </div>
+        </div>
       </header>
 
-      <section className="mt-8" aria-labelledby="presentation-rubric-heading">
+      <section className="mt-9" aria-labelledby="presentation-rubric-heading">
         <div className="mb-4">
-          <h2 id="presentation-rubric-heading" className="text-lg font-semibold">
+          <h2 id="presentation-rubric-heading" className="text-xl font-bold tracking-tight">
             Marking rubric
           </h2>
           <p className="mt-1 text-sm text-slate-600">
@@ -269,7 +271,7 @@ async function PresentationAssessmentContent({
             </div>
           </details>
         ) : assessment.rubricCriteria.length ? (
-          <ol className="space-y-2 rounded-xl border border-slate-200 bg-white p-5">
+          <ol className="space-y-0 rounded-2xl border border-[color:var(--line)] bg-white px-5 py-2 shadow-sm sm:px-6">
             {assessment.rubricCriteria.map((criterion, index) => (
               <li
                 key={criterion.id}
@@ -312,10 +314,10 @@ async function PresentationAssessmentContent({
         ) : null}
       </section>
 
-      <section className="mt-8" aria-labelledby="presentation-entries-heading">
+      <section className="mt-9" aria-labelledby="presentation-entries-heading">
         <div className="mb-4 flex flex-wrap items-end justify-between gap-3">
           <div>
-            <h2 id="presentation-entries-heading" className="text-lg font-semibold">
+            <h2 id="presentation-entries-heading" className="text-xl font-bold tracking-tight">
               Presentation entries
             </h2>
             <p className="mt-1 text-sm text-slate-600">
@@ -357,7 +359,7 @@ async function PresentationAssessmentContent({
             {assessment.entries.map((entry) => (
               <article
                 key={entry.id}
-                className="rounded-xl border border-slate-200 bg-white p-5 sm:p-6"
+                className="rounded-2xl border border-[color:var(--line)] bg-white p-5 shadow-sm sm:p-6"
               >
                 <div className="flex flex-wrap items-start justify-between gap-3">
                   <div>

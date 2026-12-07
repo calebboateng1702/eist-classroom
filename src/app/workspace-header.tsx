@@ -40,7 +40,7 @@ export async function WorkspaceHeader({ subtitle }: { subtitle: string }) {
           <span className="app-brand-mark">
             <GraduationCap size={20} strokeWidth={1.9} aria-hidden="true" />
           </span>
-          <span className="app-brand-name">EIST Classroom</span>
+          <span className="app-brand-copy"><span className="app-brand-name">EIST Classroom</span><span className="app-brand-caption">Department learning portal</span></span>
         </Link>
         <SidebarNav items={items} groups={navGroups} unread={unread} />
       </aside>

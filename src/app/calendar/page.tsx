@@ -12,6 +12,7 @@ import Link from "next/link";
 import { redirect } from "next/navigation";
 import { Suspense, type ReactNode } from "react";
 import { WorkspaceHeader } from "@/app/workspace-header";
+import { PageSkeleton } from "@/components/ui/workspace-skeleton";
 import {
   canAccessCalendar,
   calendarRanges,
@@ -233,15 +234,7 @@ function EmptyState({ children }: { children: ReactNode }) {
 }
 
 function CalendarLoading() {
-  return (
-    <main className="mx-auto max-w-5xl px-5 py-10" aria-busy="true">
-      <div className="h-5 w-48 animate-pulse rounded bg-slate-200" />
-      <div className="mt-8 space-y-3">
-        <div className="h-20 animate-pulse rounded-xl bg-slate-100" />
-        <div className="h-20 animate-pulse rounded-xl bg-slate-100" />
-      </div>
-    </main>
-  );
+  return <PageSkeleton rows={6} />;
 }
 
 function dayKey(value: Date) {

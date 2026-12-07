@@ -1,12 +1,10 @@
 import Link from "next/link";
-import Image from "next/image";
 import { redirect } from "next/navigation";
 import { Suspense, type ReactNode } from "react";
 import {
   CreateQuizForm,
   GradeShortAnswerForm,
   PublishQuizButton,
-  ProctoringSnapshotReviewForm,
   StartQuizButton,
 } from "@/app/quizzes/forms";
 import { getCurrentUser } from "@/lib/current-user";
@@ -16,19 +14,21 @@ import {
   TIER_LABELS,
   summarizeIntegrity,
 } from "@/lib/quiz-integrity";
-import { readProctoringFlags } from "@/lib/quiz-proctoring";
 import { prisma } from "@/lib/prisma";
 import { WorkspaceHeader as WorkspaceNavigationHeader } from "@/app/workspace-header";
+import { PageSkeleton } from "@/components/ui/workspace-skeleton";
+import { LazyProctoringReviewPanel } from "@/app/quizzes/proctoring-review-panel";
 
-export default function QuizzesPage() {
+export default function QuizzesPage({ searchParams }: { searchParams: Promise<{ quiz?: string; page?: string; q?: string; status?: string }> }) {
   return (
     <Suspense fallback={<QuizzesLoading />}>
-      <QuizzesContent />
+      <QuizzesContent searchParams={searchParams} />
     </Suspense>
   );
 }
 
-async function QuizzesContent() {
+async function QuizzesContent({ searchParams }: { searchParams: Promise<{ quiz?: string; page?: string; q?: string; status?: string }> }) {
+  const params = await searchParams;
   const user = await getCurrentUser();
   if (!user) {
     redirect("/login");
@@ -44,6 +44,7 @@ async function QuizzesContent() {
         manageAll={user.permissions.includes("quizzes.manage")}
         viewAllResults={user.permissions.includes("quizzes.results.all")}
         viewAssignedResults={user.permissions.includes("quizzes.results.assigned")}
+        searchParams={params}
       />
     );
   }
@@ -68,12 +69,30 @@ async function StaffQuizzes({
   manageAll,
   viewAllResults,
   viewAssignedResults,
+  searchParams,
 }: {
   userId: string;
   manageAll: boolean;
   viewAllResults: boolean;
   viewAssignedResults: boolean;
+  searchParams: { quiz?: string; page?: string; q?: string; status?: string };
 }) {
+  const PAGE_SIZE = 25;
+  const requestedQuizId = searchParams.quiz?.trim() ?? "";
+  const selectedQuizId = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(requestedQuizId) ? requestedQuizId : "";
+  const parsedPage = Number.parseInt(searchParams.page ?? "1", 10);
+  const page = Number.isFinite(parsedPage) ? Math.max(1, parsedPage) : 1;
+  const search = (searchParams.q ?? "").trim().slice(0, 80);
+  const allowedStatuses = ["IN_PROGRESS", "COMPLETED", "TIMED_OUT", "ABANDONED"];
+  const statusFilter = allowedStatuses.includes(searchParams.status ?? "") ? searchParams.status : "";
+  const attemptWhere = {
+    ...(statusFilter ? { status: statusFilter as "IN_PROGRESS" | "COMPLETED" | "TIMED_OUT" | "ABANDONED" } : {}),
+    ...(search ? { user: { OR: [
+      { firstName: { contains: search, mode: "insensitive" as const } },
+      { lastName: { contains: search, mode: "insensitive" as const } },
+      { studentProfile: { is: { studentNumber: { contains: search, mode: "insensitive" as const } } } },
+    ] } } : {}),
+  };
   const offerings = await prisma.courseOffering.findMany({
     where: {
       course: { isActive: true },
@@ -119,6 +138,18 @@ async function StaffQuizzes({
     : new Set<string>();
   const canViewResultsForOffering = (courseOfferingId: string) =>
     viewAllResults || (viewAssignedResults && assignedResultOfferings.has(courseOfferingId));
+  const selectedQuizOffering = selectedQuizId
+    ? await prisma.quiz.findFirst({
+        where: {
+          id: selectedQuizId,
+          courseOfferingId: { in: offerings.map(({ id }) => id) },
+        },
+        select: { courseOfferingId: true },
+      })
+    : null;
+  const shouldLoadAttempts = Boolean(
+    selectedQuizOffering && canViewResultsForOffering(selectedQuizOffering.courseOfferingId),
+  );
   const quizzes = offerings.length
     ? await prisma.quiz.findMany({
         where: {
@@ -159,7 +190,9 @@ async function StaffQuizzes({
             orderBy: { position: "asc" },
             take: 30,
           },
+          _count: { select: { attempts: true } },
           attempts: {
+            where: shouldLoadAttempts ? { ...attemptWhere, quizId: selectedQuizId } : undefined,
             select: {
               id: true,
               status: true,
@@ -185,16 +218,60 @@ async function StaffQuizzes({
               },
             },
             orderBy: { startedAt: "desc" },
-            take: 200,
+            skip: shouldLoadAttempts ? (page - 1) * PAGE_SIZE : 0,
+            take: shouldLoadAttempts ? PAGE_SIZE : 0,
           },
         },
         orderBy: { createdAt: "desc" },
         take: 50,
       })
     : [];
-  const attemptIds = quizzes
-    .filter((quiz) => canViewResultsForOffering(quiz.courseOffering.id))
-    .flatMap((quiz) => quiz.attempts.map(({ id }) => id));
+  const selectedQuiz = quizzes.find((quiz) => quiz.id === selectedQuizId);
+  const canReviewSelectedQuiz = Boolean(selectedQuiz && canViewResultsForOffering(selectedQuiz.courseOffering.id));
+  const totalMatchingAttempts = canReviewSelectedQuiz
+    ? await prisma.quizSession.count({ where: { quizId: selectedQuizId, ...attemptWhere } })
+    : 0;
+  const totalPages = Math.max(1, Math.ceil(totalMatchingAttempts / PAGE_SIZE));
+  const attemptStatusGroups = canReviewSelectedQuiz
+    ? await prisma.quizSession.groupBy({
+        by: ["status"],
+        where: { quizId: selectedQuizId },
+        _count: { _all: true },
+      })
+    : [];
+  const completedAttempts = attemptStatusGroups.find((item) => item.status === "COMPLETED")?._count._all ?? 0;
+  const pendingManualGrades = canReviewSelectedQuiz
+    ? await prisma.quizQuestionAttempt.count({
+        where: {
+          quizSession: { quizId: selectedQuizId, status: "COMPLETED" },
+          question: { type: { in: ["SHORT_ANSWER", "VIDEO_ANSWER"] } },
+          submittedAt: { not: null },
+          timedOut: false,
+          gradedAt: null,
+        },
+      })
+    : 0;
+  const pendingIntegrityReviews = canReviewSelectedQuiz
+    ? await prisma.quizProctoringSnapshot.count({
+        where: {
+          quizSession: { quizId: selectedQuizId, status: { not: "IN_PROGRESS" } },
+          expiresAt: { gt: new Date() },
+          hasFlags: true,
+          reviewedAt: null,
+        },
+      })
+    : 0;
+  const safePage = Math.min(page, totalPages);
+  const attemptIds = canReviewSelectedQuiz && selectedQuiz ? selectedQuiz.attempts.map(({ id }) => id) : [];
+  const totalAttemptsAcrossQuizzes = quizzes.reduce((total, quiz) => total + (canViewResultsForOffering(quiz.courseOffering.id) ? quiz._count.attempts : 0), 0);
+  const pageUrl = (nextPage: number) => {
+    const params = new URLSearchParams();
+    params.set("quiz", selectedQuizId);
+    params.set("page", String(nextPage));
+    if (search) params.set("q", search);
+    if (statusFilter) params.set("status", statusFilter);
+    return "/quizzes?" + params.toString();
+  };
   const manualAnswers = attemptIds.length
     ? await prisma.quizQuestionAttempt.findMany({
         where: {
@@ -228,57 +305,23 @@ async function StaffQuizzes({
     answers.push(answer);
     manualAnswersBySession.set(answer.quizSessionId, answers);
   }
-  const proctoringSnapshots = attemptIds.length
-    ? await prisma.quizProctoringSnapshot.findMany({
+  // Only fetch aggregate counts during the initial render. Snapshot metadata and images
+  // are deferred until a reviewer opens the relevant integrity panel.
+  const flaggedSnapshotGroups = attemptIds.length
+    ? await prisma.quizProctoringSnapshot.groupBy({
+        by: ["quizSessionId"],
         where: {
           quizSessionId: { in: attemptIds },
           expiresAt: { gt: new Date() },
           quizSession: { status: { not: "IN_PROGRESS" } },
-          OR: [
-            { hasFlags: true },
-            { analysisStatus: { in: ["PENDING", "FAILED"] } },
-          ],
+          hasFlags: true,
         },
-        select: {
-          id: true,
-          quizSessionId: true,
-          capturedAt: true,
-          analysisStatus: true,
-          flags: true,
-          reviewedAt: true,
-          reviewOutcome: true,
-          reviewNote: true,
-          reviewedBy: {
-            select: { firstName: true, lastName: true },
-          },
-        },
-        orderBy: { capturedAt: "desc" },
-        take: 1000,
+        _count: { _all: true },
       })
     : [];
-  const snapshotsBySession = new Map<string, typeof proctoringSnapshots>();
-  for (const snapshot of proctoringSnapshots) {
-    const snapshots = snapshotsBySession.get(snapshot.quizSessionId) ?? [];
-    snapshots.push(snapshot);
-    snapshotsBySession.set(snapshot.quizSessionId, snapshots);
-  }
-  const webcamUnavailableEvents = attemptIds.length
-    ? await prisma.quizEvent.findMany({
-        where: {
-          quizSessionId: { in: attemptIds },
-          eventType: "WEBCAM_UNAVAILABLE",
-        },
-        select: { id: true, quizSessionId: true, createdAt: true },
-        orderBy: { createdAt: "desc" },
-        take: 1000,
-      })
-    : [];
-  const webcamUnavailableBySession = new Map<string, typeof webcamUnavailableEvents>();
-  for (const event of webcamUnavailableEvents) {
-    const events = webcamUnavailableBySession.get(event.quizSessionId) ?? [];
-    events.push(event);
-    webcamUnavailableBySession.set(event.quizSessionId, events);
-  }
+  const flaggedSnapshotCounts = new Map(
+    flaggedSnapshotGroups.map((group) => [group.quizSessionId, group._count._all]),
+  );
   const integrityEvents = attemptIds.length
     ? await prisma.quizEvent.findMany({
         where: {
@@ -301,10 +344,7 @@ async function StaffQuizzes({
       started?.details && typeof started.details === "object" && !Array.isArray(started.details)
         ? (started.details as { ipAddress?: unknown })
         : null;
-    const flaggedSnapshots = (snapshotsBySession.get(attemptId) ?? []).filter((snapshot) => {
-      const flags = readProctoringFlags(snapshot.flags);
-      return flags ? Object.values(flags).some(Boolean) : false;
-    }).length;
+    const flaggedSnapshots = flaggedSnapshotCounts.get(attemptId) ?? 0;
     integrityBySession.set(attemptId, {
       ...summarizeIntegrity({
         eventTypes: events.map((event) => event.eventType),
@@ -345,12 +385,26 @@ async function StaffQuizzes({
               server. The correct options remain private.
             </p>
           </div>
+          <div className="mb-5 grid gap-3 sm:grid-cols-2 xl:grid-cols-4">
+            {[
+              { label: "Total quizzes", value: quizzes.length, note: "Across assigned courses" },
+              { label: "Published", value: quizzes.filter((quiz) => quiz.status === "PUBLISHED").length, note: "Visible to eligible students" },
+              { label: "Drafts", value: quizzes.filter((quiz) => quiz.status === "DRAFT").length, note: "Staff only" },
+              { label: "Student attempts", value: totalAttemptsAcrossQuizzes, note: "All recorded attempts you can review" },
+            ].map((stat) => (
+              <div key={stat.label} className="rounded-xl border border-slate-200 bg-white px-4 py-3">
+                <p className="text-xs font-medium text-slate-500">{stat.label}</p>
+                <p className="mt-1 text-2xl font-semibold text-slate-900">{stat.value}</p>
+                <p className="mt-1 text-xs text-slate-500">{stat.note}</p>
+              </div>
+            ))}
+          </div>
           {quizzes.length ? (
-            <div className="space-y-5">
+            <div className="grid items-start gap-4 xl:grid-cols-2">
               {quizzes.map((quiz) => (
                 <article
                   key={quiz.id}
-                  className="rounded-xl border border-slate-200 bg-white p-5 sm:p-6"
+                  className={`rounded-xl border bg-white p-5 sm:p-6 ${selectedQuizId === quiz.id ? "border-emerald-300 ring-1 ring-emerald-100 xl:col-span-2" : "border-slate-200"}`}
                 >
                   <div className="flex flex-col justify-between gap-3 sm:flex-row sm:items-start">
                     <div>
@@ -379,8 +433,8 @@ async function StaffQuizzes({
                       </p>
                     </div>
                     <p className="text-xs text-slate-500">
-                      {quiz.attempts.length} attempt
-                      {quiz.attempts.length === 1 ? "" : "s"}
+                      {quiz._count.attempts} attempt
+                      {quiz._count.attempts === 1 ? "" : "s"}
                     </p>
                   </div>
                   {quiz.instructions ? (
@@ -392,13 +446,50 @@ async function StaffQuizzes({
                     <PublishQuizButton quizId={quiz.id} />
                   ) : null}
 
-                  {canViewResultsForOffering(quiz.courseOffering.id) && quiz.attempts.length ? (
-                    <div className="mt-5 border-t border-slate-100 pt-4">
-                      <h3 className="text-sm font-semibold">Student attempts</h3>
-                      <div className="mt-3 space-y-2">
+                  {canViewResultsForOffering(quiz.courseOffering.id) && quiz._count.attempts > 0 ? (
+                    <details open={selectedQuizId === quiz.id} className="mt-5 border-t border-slate-100 pt-4">
+                      <summary className="flex cursor-pointer list-none items-center justify-between gap-3 rounded-lg bg-slate-50 px-3 py-3 text-sm font-semibold text-slate-800 [&::-webkit-details-marker]:hidden">
+                        <span>Student attempts</span>
+                        <span className="text-xs font-medium text-slate-500">{quiz._count.attempts.toLocaleString()} recorded · Select to review</span>
+                      </summary>
+                      <div className="mt-3 space-y-3">
+                        {selectedQuizId !== quiz.id ? (
+                          <Link href={`/quizzes?quiz=${quiz.id}&page=1`} className="inline-flex rounded-lg bg-[#006b3f] px-4 py-2.5 text-sm font-semibold text-white hover:bg-[#005531]">Review all attempts</Link>
+                        ) : (
+                          <>
+                            <form action="/quizzes" method="get" className="grid gap-2 sm:grid-cols-[minmax(0,1fr)_190px_auto]">
+                              <input type="hidden" name="quiz" value={quiz.id} />
+                              <input name="q" defaultValue={search} placeholder="Search student name or index number" className="rounded-lg border border-slate-300 px-3 py-2.5 text-sm" />
+                              <select name="status" defaultValue={statusFilter} className="rounded-lg border border-slate-300 bg-white px-3 py-2.5 text-sm">
+                                <option value="">All statuses</option><option value="IN_PROGRESS">In progress</option><option value="COMPLETED">Completed</option><option value="TIMED_OUT">Timed out</option><option value="ABANDONED">Abandoned</option>
+                              </select>
+                              <button type="submit" className="rounded-lg bg-[#006b3f] px-4 py-2.5 text-sm font-semibold text-white">Apply filters</button>
+                            </form>
+                            <p className="text-xs text-slate-500">Showing {totalMatchingAttempts ? (safePage - 1) * PAGE_SIZE + 1 : 0}–{Math.min(safePage * PAGE_SIZE, totalMatchingAttempts)} of {totalMatchingAttempts.toLocaleString()} matching attempts</p>
+                            <div className="flex flex-wrap items-center justify-between gap-3">
+                              <p className="text-xs text-slate-500">Export the complete result list for this quiz, including attempts outside the current page.</p>
+                              <a href={"/api/quizzes/" + quiz.id + "/results/export"} className="inline-flex items-center rounded-lg border border-emerald-700 px-3 py-2 text-sm font-semibold text-emerald-800 hover:bg-emerald-50">
+                                Export all results (CSV)
+                              </a>
+                            </div>
+                            <div className="grid gap-2 sm:grid-cols-2 xl:grid-cols-4">
+                              {[
+                                { label: "All attempts", value: quiz._count.attempts },
+                                { label: "Completed", value: completedAttempts },
+                                { label: "Answers to grade", value: pendingManualGrades },
+                                { label: "Integrity reviews", value: pendingIntegrityReviews },
+                              ].map((item) => (
+                                <div key={item.label} className="rounded-lg border border-slate-200 bg-white px-3 py-2">
+                                  <p className="text-xs text-slate-500">{item.label}</p>
+                                  <p className="mt-1 text-xl font-semibold text-slate-900">{item.value.toLocaleString()}</p>
+                                </div>
+                              ))}
+                            </div>
+                          </>
+                        )}
                         {quiz.attempts.map((attempt) => (
-                          <div key={attempt.id} className="space-y-2">
-                            <div className="flex flex-col justify-between gap-2 rounded-lg bg-slate-50 px-3 py-3 sm:flex-row sm:items-center">
+                          <details key={attempt.id} className="rounded-lg border border-slate-200 p-3">
+                            <summary className="flex cursor-pointer list-none flex-col justify-between gap-2 rounded-lg bg-slate-50 px-3 py-3 sm:flex-row sm:items-center [&::-webkit-details-marker]:hidden">
                               <div>
                                 <p className="text-sm font-medium">
                                   {attempt.user.firstName} {attempt.user.lastName}
@@ -426,7 +517,7 @@ async function StaffQuizzes({
                                   </p>
                                 ) : null}
                               </div>
-                            </div>
+                            </summary>
                             {manualAnswersBySession.get(attempt.id)?.map((answer) => {
                               const videoResponse =
                                 typeof answer.response === "object" &&
@@ -513,105 +604,22 @@ async function StaffQuizzes({
                                 ) : null}
                               </section>
                             ) : null}
-                            {(snapshotsBySession.get(attempt.id)?.length ||
-                              webcamUnavailableBySession.get(attempt.id)?.length) ? (
-                              <section className="rounded-lg border border-amber-200 bg-amber-50 p-4">
-                                <h4 className="text-sm font-semibold text-amber-950">
-                                  Webcam review signals
-                                </h4>
-                                <p className="mt-1 text-xs leading-5 text-amber-900">
-                                  AI flags are advisory, not proof. Verify each signal
-                                  yourself; webcam availability and these flags never
-                                  change grades automatically. Snapshots are not
-                                  available during an active attempt.
-                                </p>
-                                {snapshotsBySession.get(attempt.id)?.map((snapshot) => {
-                                  const flags = readProctoringFlags(snapshot.flags);
-                                  const flagLabels = [
-                                    ["extraPerson", "Extra person"],
-                                    ["secondDevice", "Second device"],
-                                    ["cameraBlocked", "Camera blocked"],
-                                    ["notInFrame", "No person in frame"],
-                                  ] as const;
-                                  const activeFlags = flags
-                                    ? flagLabels
-                                        .filter(([key]) => flags[key])
-                                        .map(([, label]) => label)
-                                    : [];
-                                  return (
-                                    <article
-                                      key={snapshot.id}
-                                      className="mt-3 rounded-lg border border-amber-200 bg-white p-3"
-                                    >
-                                      <div className="flex flex-col gap-3 sm:flex-row">
-                                        <a
-                                          href={`/api/quizzes/attempt/${attempt.id}/proctoring/${snapshot.id}`}
-                                          target="_blank"
-                                          rel="noreferrer"
-                                          className="block w-full max-w-48"
-                                        >
-                                          <Image
-                                            src={`/api/quizzes/attempt/${attempt.id}/proctoring/${snapshot.id}`}
-                                            alt={`Webcam snapshot captured ${formatDate(snapshot.capturedAt)}`}
-                                            width={192}
-                                            height={108}
-                                            unoptimized
-                                            className="aspect-video w-full rounded-md bg-slate-100 object-cover"
-                                          />
-                                        </a>
-                                        <div className="text-sm">
-                                          <p className="font-medium text-slate-800">
-                                            {formatDate(snapshot.capturedAt)}
-                                          </p>
-                                          <p className="mt-1 text-xs text-slate-600">
-                                            {snapshot.analysisStatus === "PENDING"
-                                              ? "AI analysis pending"
-                                              : snapshot.analysisStatus === "FAILED"
-                                                ? "AI analysis unavailable"
-                                                : activeFlags.length
-                                                  ? `AI signal: ${activeFlags.join(", ")}`
-                                                  : "No AI signals"}
-                                          </p>
-                                          {snapshot.reviewedAt ? (
-                                            <p className="mt-1 text-xs text-slate-500">
-                                              Reviewed
-                                              {snapshot.reviewedBy
-                                                ? ` by ${snapshot.reviewedBy.firstName} ${snapshot.reviewedBy.lastName}`
-                                                : ""}
-                                              {" · "}
-                                              {snapshot.reviewOutcome?.replaceAll("_", " ")}
-                                            </p>
-                                          ) : null}
-                                        </div>
-                                      </div>
-                                      <ProctoringSnapshotReviewForm
-                                        snapshotId={snapshot.id}
-                                        outcome={snapshot.reviewOutcome}
-                                        note={snapshot.reviewNote ?? ""}
-                                      />
-                                    </article>
-                                  );
-                                })}
-                                {webcamUnavailableBySession.get(attempt.id)?.map((event) => (
-                                  <p
-                                    key={event.id}
-                                    className="mt-3 rounded-lg bg-white p-3 text-sm text-slate-700"
-                                  >
-                                    Webcam unavailable. This event is not used to
-                                    grade the attempt. · {formatDate(event.createdAt)}
-                                  </p>
-                                ))}
-                              </section>
+                            {attempt.webcamConsentGiven ? (
+                              <LazyProctoringReviewPanel sessionId={attempt.id} />
                             ) : null}
-                          </div>
+                          </details>
                         ))}
-                        {quiz.attempts.length >= 200 ? (
-                          <p className="text-xs text-slate-500">
-                            Showing the latest 200 attempts.
-                          </p>
+                        {selectedQuizId === quiz.id ? (
+                          <div className="flex flex-wrap items-center justify-between gap-3 border-t border-slate-100 pt-4">
+                            <p className="text-xs text-slate-500">Page {safePage} of {totalPages} · 25 attempts per page</p>
+                            <div className="flex gap-2">
+                              <Link aria-disabled={safePage <= 1} className={`rounded-lg border px-3 py-2 text-sm ${safePage <= 1 ? "pointer-events-none border-slate-200 text-slate-300" : "border-slate-300 text-slate-700 hover:bg-slate-50"}`} href={pageUrl(Math.max(1, safePage - 1))}>Previous</Link>
+                              <Link aria-disabled={safePage >= totalPages} className={`rounded-lg border px-3 py-2 text-sm ${safePage >= totalPages ? "pointer-events-none border-slate-200 text-slate-300" : "border-slate-300 text-slate-700 hover:bg-slate-50"}`} href={pageUrl(Math.min(totalPages, safePage + 1))}>Next</Link>
+                            </div>
+                          </div>
                         ) : null}
                       </div>
-                    </div>
+                    </details>
                   ) : null}
                 </article>
               ))}
@@ -721,115 +729,68 @@ async function StudentQuizzes({ userId }: { userId: string }) {
       })
     : [];
 
-  return (
-    <main className="workspace-page mx-auto min-h-screen max-w-4xl px-5 py-8 text-slate-900 sm:px-8 sm:py-10">
-      <WorkspaceHeader subtitle={`Quizzes · ${student.studentNumber}`} />
-      <section className="mt-7">
-        <h1 className="text-xl font-semibold">Available quizzes</h1>
-        <p className="mt-1 text-sm text-slate-500">
-          Each quiz allows one attempt. You can resume an in-progress attempt,
-          but cannot retake a quiz after your attempt has ended.
-        </p>
-        {quizzes.length ? (
-          <div className="mt-4 space-y-4">
-            {quizzes.map((quiz) => {
-              const latestAttempt = quiz.attempts[0];
-              const isAvailable =
-                (!quiz.availableFrom || quiz.availableFrom <= now) &&
-                (!quiz.availableUntil || quiz.availableUntil > now);
-              return (
-                <article
-                  key={quiz.id}
-                  className="rounded-xl border border-slate-200 bg-white p-5 sm:p-6"
-                >
-                  <div className="flex flex-wrap items-start justify-between gap-3">
-                    <div>
-                      <h2 className="font-semibold">{quiz.title}</h2>
-                      <p className="mt-1 text-sm text-slate-600">
-                        {quiz.courseOffering.course.code} —{" "}
-                        {quiz.courseOffering.course.title}
-                      </p>
-                      <p className="mt-1 text-xs text-slate-500">
-                        {quiz.courseOffering.academicClass.code},{" "}
-                        {quiz.courseOffering.academicYear.code},{" "}
-                        {quiz.courseOffering.semester.name} ·{" "}
-                        {quiz.questions.length} questions
-                        {quiz.webcamProctoringEnabled ? " · optional webcam snapshots" : ""}
-                      </p>
-                      {quiz.availableUntil ? (
-                        <p className="mt-2 text-xs text-slate-500">
-                          Closes {formatDate(quiz.availableUntil)} (Ghana time, GMT)
-                        </p>
-                      ) : null}
-                    </div>
-                    {latestAttempt ? (
-                      <StatusBadge status={latestAttempt.status} />
-                    ) : null}
-                  </div>
-                  {quiz.instructions ? (
-                    <p className="mt-4 whitespace-pre-wrap rounded-lg bg-slate-50 p-4 text-sm leading-6 text-slate-700">
-                      {quiz.instructions}
-                    </p>
-                  ) : null}
-                  {latestAttempt?.result && latestAttempt.result.manualReviewCount > 0 ? (
-                    <div className="mt-4 rounded-lg border border-amber-200 bg-amber-50 p-4">
-                      <p className="text-sm font-semibold text-amber-950">
-                        Your written and video answers are awaiting lecturer review.
-                      </p>
-                      <p className="mt-1 text-sm text-amber-900">
-                        Your score will be available after all written and video answers are graded.
-                      </p>
-                    </div>
-                  ) : latestAttempt?.result ? (
-                    <div className="mt-4 rounded-lg border border-blue-100 bg-blue-50 p-4">
-                      <p className="text-sm font-semibold text-blue-950">
-                        {quiz.showFinalScore
-                          ? `Your score: ${latestAttempt.result.totalScore}/${latestAttempt.result.maximumScore} (${latestAttempt.result.percentage.toFixed(1)}%)`
-                          : "Your quiz is complete. Your instructor has hidden the final score."}
-                      </p>
-                    </div>
-                  ) : null}
-                  {latestAttempt?.status === "IN_PROGRESS" ? (
-                    quiz.webcamProctoringEnabled ? (
-                      <StartQuizButton
-                        quizId={quiz.id}
-                        webcamProctoringEnabled
-                        defaultWebcamConsent={latestAttempt.webcamConsentGiven}
-                        hasActiveAttempt
-                      />
-                    ) : (
-                      <Link
-                        href={`/quizzes/attempt/${latestAttempt.id}`}
-                        className="mt-4 inline-flex rounded-lg bg-[#006b3f] px-4 py-2.5 text-sm font-semibold text-white hover:bg-[#005531]"
-                      >
-                        Continue quiz
-                      </Link>
-                    )
-                  ) : latestAttempt ? (
-                    <p className="mt-4 rounded-lg bg-slate-50 px-3 py-2 text-sm text-slate-600">
-                      Attempt used ({latestAttempt.status.replaceAll("_", " ").toLowerCase()}).
-                      Retakes are not allowed.
-                    </p>
-                  ) : isAvailable ? (
-                    <StartQuizButton
-                      quizId={quiz.id}
-                      webcamProctoringEnabled={quiz.webcamProctoringEnabled}
-                    />
-                  ) : (
-                    <p className="mt-4 text-sm text-slate-500">
-                      This quiz is closed.
-                    </p>
-                  )}
-                </article>
-              );
-            })}
+  const inProgress = quizzes.filter((quiz) => quiz.attempts[0]?.status === "IN_PROGRESS");
+  const completed = quizzes.filter((quiz) => ["COMPLETED", "TIMED_OUT", "ABANDONED"].includes(quiz.attempts[0]?.status ?? ""));
+  const available = quizzes.filter((quiz) => !quiz.attempts[0] && (!quiz.availableFrom || quiz.availableFrom <= now) && (!quiz.availableUntil || quiz.availableUntil > now));
+  const closed = quizzes.filter((quiz) => !quiz.attempts[0] && quiz.availableUntil && quiz.availableUntil <= now);
+
+  const renderQuizCard = (quiz: (typeof quizzes)[number]) => {
+    const latestAttempt = quiz.attempts[0];
+    const isAvailable = (!quiz.availableFrom || quiz.availableFrom <= now) && (!quiz.availableUntil || quiz.availableUntil > now);
+    const status = latestAttempt?.status ?? (isAvailable ? "AVAILABLE" : "CLOSED");
+    const statusStyle = !latestAttempt ? (isAvailable ? "bg-[#eaf4ed] text-[#006b3f] ring-[#cfe4d5]" : "bg-slate-100 text-slate-600 ring-slate-200") : status === "COMPLETED" ? "bg-emerald-50 text-emerald-800 ring-emerald-200" : status === "IN_PROGRESS" ? "bg-blue-50 text-blue-800 ring-blue-200" : status === "TIMED_OUT" ? "bg-amber-50 text-amber-800 ring-amber-200" : "bg-slate-100 text-slate-600 ring-slate-200";
+    return (
+      <article key={quiz.id} className="group overflow-hidden rounded-2xl border border-slate-200 bg-white shadow-sm transition hover:-translate-y-0.5 hover:border-emerald-200 hover:shadow-lg">
+        <div className="h-1.5 bg-gradient-to-r from-[#006b3f] via-[#d6ad2b] to-[#006b3f]" />
+        <div className="p-5 sm:p-6">
+          <div className="flex flex-wrap items-start justify-between gap-3">
+            <div className="min-w-0">
+              <p className="text-xs font-bold uppercase tracking-[0.14em] text-[#006b3f]">{quiz.courseOffering.course.code} · {quiz.courseOffering.academicClass.code}</p>
+              <h2 className="mt-2 text-lg font-bold tracking-tight text-slate-950">{quiz.title}</h2>
+              <p className="mt-1 text-sm text-slate-600">{quiz.courseOffering.course.title}</p>
+            </div>
+            <span className={`inline-flex shrink-0 items-center rounded-full px-3 py-1.5 text-xs font-bold ring-1 ${statusStyle}`}>{status.replaceAll("_", " ")}</span>
           </div>
-        ) : (
-          <EmptyState>
-            No published quizzes are currently available for your active
-            enrolments.
-          </EmptyState>
-        )}
+          <div className="mt-5 grid grid-cols-2 gap-3 rounded-xl bg-slate-50 p-3 sm:grid-cols-3">
+            <div><p className="text-[11px] font-semibold uppercase tracking-wide text-slate-400">Questions</p><p className="mt-1 text-sm font-semibold text-slate-800">{quiz.questions.length}</p></div>
+            <div><p className="text-[11px] font-semibold uppercase tracking-wide text-slate-400">Semester</p><p className="mt-1 text-sm font-semibold text-slate-800">{quiz.courseOffering.semester.name}</p></div>
+            <div className="col-span-2 sm:col-span-1"><p className="text-[11px] font-semibold uppercase tracking-wide text-slate-400">Deadline</p><p className="mt-1 text-sm font-semibold text-slate-800">{quiz.availableUntil ? formatDate(quiz.availableUntil) : "No closing date"}</p></div>
+          </div>
+          {quiz.instructions ? <details className="mt-4 rounded-xl border border-slate-200"><summary className="cursor-pointer px-4 py-3 text-sm font-semibold text-slate-700">Read quiz instructions</summary><p className="whitespace-pre-wrap border-t border-slate-100 px-4 py-3 text-sm leading-6 text-slate-600">{quiz.instructions}</p></details> : null}
+          {latestAttempt?.result?.manualReviewCount ? <div className="mt-4 rounded-xl border border-amber-200 bg-amber-50 p-4"><p className="text-sm font-semibold text-amber-950">Awaiting lecturer review</p><p className="mt-1 text-sm text-amber-900">Your written or video answers are being reviewed. Your final score will appear when grading is complete.</p></div> : latestAttempt?.result ? <div className="mt-4 flex items-center justify-between gap-3 rounded-xl border border-emerald-100 bg-emerald-50 p-4"><div><p className="text-xs font-bold uppercase tracking-wide text-emerald-800">Final result</p><p className="mt-1 text-sm text-emerald-950">{quiz.showFinalScore ? `${latestAttempt.result.totalScore} / ${latestAttempt.result.maximumScore} · ${latestAttempt.result.percentage.toFixed(1)}%` : "Your instructor has hidden the final score."}</p></div><span className="rounded-full bg-white px-3 py-1 text-xs font-bold text-emerald-800">Submitted</span></div> : null}
+          {latestAttempt?.status === "IN_PROGRESS" ? <div className="mt-5 flex flex-wrap items-center justify-between gap-3"><p className="text-xs text-blue-700">Your attempt is saved. Continue where you left off.</p>{quiz.webcamProctoringEnabled ? <StartQuizButton quizId={quiz.id} webcamProctoringEnabled defaultWebcamConsent={latestAttempt.webcamConsentGiven} hasActiveAttempt /> : <Link href={`/quizzes/attempt/${latestAttempt.id}`} className="inline-flex items-center justify-center rounded-xl bg-[#006b3f] px-5 py-3 text-sm font-bold text-white shadow-sm transition hover:bg-[#005531] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#006b3f]">Resume quiz <span aria-hidden="true" className="ml-2">→</span></Link>}</div> : latestAttempt ? <p className="mt-4 text-xs text-slate-500">Attempt used · Retakes are not allowed.</p> : isAvailable ? <div className="mt-5 flex flex-wrap items-center justify-between gap-3"><p className="text-xs text-slate-500">{quiz.webcamProctoringEnabled ? "Optional webcam snapshots may be enabled." : "One attempt is allowed."}</p><StartQuizButton quizId={quiz.id} webcamProctoringEnabled={quiz.webcamProctoringEnabled} /></div> : <p className="mt-4 text-sm text-slate-500">This quiz is closed.</p>}
+        </div>
+      </article>
+    );
+  };
+
+  return (
+    <main className="workspace-page mx-auto min-h-screen max-w-6xl px-5 py-8 text-slate-900 sm:px-8 sm:py-10">
+      <WorkspaceHeader subtitle={`Student portal · ${student.studentNumber}`} />
+      <section className="mt-8">
+        <div className="overflow-hidden rounded-2xl bg-[#073b29] px-6 py-7 text-white shadow-sm sm:px-8 sm:py-9">
+          <p className="text-xs font-bold uppercase tracking-[0.18em] text-[#e4c45c]">Assessment centre</p>
+          <div className="mt-2 flex flex-col justify-between gap-5 sm:flex-row sm:items-end">
+            <div><h1 className="text-2xl font-bold tracking-tight sm:text-3xl">Your quizzes</h1><p className="mt-2 max-w-2xl text-sm leading-6 text-emerald-50/80">View upcoming assessments, continue an attempt or review your completed results.</p></div>
+            <p className="text-xs text-emerald-50/70">One attempt per quiz · Ghana time (GMT)</p>
+          </div>
+        </div>
+        <div className="mt-5 grid grid-cols-2 gap-3 lg:grid-cols-4">
+          {[
+            {label:"Available",value:available.length,detail:"Ready to start",tone:"text-[#006b3f]"},
+            {label:"In progress",value:inProgress.length,detail:"Resume your attempt",tone:"text-blue-700"},
+            {label:"Completed",value:completed.length,detail:"Submitted attempts",tone:"text-emerald-700"},
+            {label:"Closed",value:closed.length,detail:"Deadline passed",tone:"text-slate-500"},
+          ].map((item)=><div key={item.label} className="rounded-2xl border border-slate-200 bg-white p-4 shadow-sm"><p className="text-xs font-semibold text-slate-500">{item.label}</p><p className={`mt-1 text-3xl font-bold ${item.tone}`}>{item.value}</p><p className="mt-1 text-xs text-slate-400">{item.detail}</p></div>)}
+        </div>
+        {quizzes.length ? <div className="mt-8 space-y-8">
+          {[
+            {title:"Continue your work",description:"Pick up an assessment you have already started.",items:inProgress},
+            {title:"Ready to begin",description:"Assessments currently open for your enrolled courses.",items:available},
+            {title:"Completed assessments",description:"Your submitted quizzes and available results.",items:completed},
+            {title:"Closed assessments",description:"Quizzes whose submission window has ended.",items:closed},
+          ].filter(section=>section.items.length>0).map(section=><section key={section.title}><div className="mb-4"><h2 className="text-lg font-bold text-slate-900">{section.title}</h2><p className="mt-1 text-sm text-slate-500">{section.description}</p></div><div className="grid gap-4 lg:grid-cols-2">{section.items.map(renderQuizCard)}</div></section>)}
+        </div> : <EmptyState>No published quizzes are currently available for your active enrolments.</EmptyState>}
       </section>
     </main>
   );
@@ -875,13 +836,7 @@ function EmptyState({ children }: { children: ReactNode }) {
 }
 
 function QuizzesLoading() {
-  return (
-    <main className="mx-auto max-w-4xl px-5 py-10" aria-busy="true">
-      <div className="h-5 w-48 animate-pulse rounded bg-slate-200" />
-      <div className="mt-8 h-48 animate-pulse rounded-xl bg-slate-100" />
-      <span className="sr-only">Loading quizzes</span>
-    </main>
-  );
+  return <PageSkeleton rows={5} />;
 }
 
 function formatDate(date: Date) {

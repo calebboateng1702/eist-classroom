@@ -11,6 +11,7 @@ import { QrCheckIn } from "@/app/attendance/qr-check-in";
 import { getCurrentUser } from "@/lib/current-user";
 import { prisma } from "@/lib/prisma";
 import { WorkspaceHeader as WorkspaceNavigationHeader } from "@/app/workspace-header";
+import { PageSkeleton } from "@/components/ui/workspace-skeleton";
 
 type Offering = {
   id: string;
@@ -235,19 +236,48 @@ async function StaffAttendance({
     ]),
   );
 
+  const openSessions = sessions.filter((session) => session.isOpen).length;
+  const recordedCheckIns = sessions.reduce(
+    (total, session) => total + session.records.length,
+    0,
+  );
+
   return (
-    <main className="workspace-page mx-auto min-h-screen max-w-6xl px-5 py-8 text-slate-900 sm:px-8 sm:py-10">
+    <>
       <WorkspaceHeader subtitle="Attendance management" />
-      <div className="mt-7 grid gap-6">
-        <CreateAttendanceForm offerings={offerings} />
+      <main className="workspace-page">
+        <div className="mx-auto max-w-[100rem]">
+          <section className="border-b border-[var(--line)] pb-6">
+            <p className="mb-2 text-sm font-semibold text-[var(--brand)]">Class participation</p>
+            <h1>Attendance management</h1>
+            <p className="mt-2 max-w-2xl text-sm leading-6 text-[var(--muted)]">
+              Create attendance sessions, monitor student check-ins and maintain an auditable class register.
+            </p>
+          </section>
+
+          <section aria-label="Attendance overview" className="mt-6 grid gap-3 sm:grid-cols-3">
+            <AttendanceSummary label="Recent sessions" value={String(sessions.length)} detail="Open and last 14 days" />
+            <AttendanceSummary label="Open sessions" value={String(openSessions)} detail="Currently accepting check-ins" />
+            <AttendanceSummary label="Recorded check-ins" value={String(recordedCheckIns)} detail="Across recent sessions" />
+          </section>
+
+          <div className="mt-7 grid gap-6 2xl:grid-cols-[minmax(22rem,0.9fr)_minmax(0,1.6fr)] 2xl:items-start">
+        <div id="create-session" className="min-w-0">
+          <CreateAttendanceForm offerings={offerings} />
+        </div>
 
         <section>
-          <div className="mb-4">
-            <h1 className="text-xl font-semibold">Recent sessions</h1>
+          <div className="mb-4 flex flex-wrap items-end justify-between gap-3">
+            <div>
+              <h1 className="text-xl font-semibold">Recent sessions</h1>
             <p className="mt-1 text-sm text-slate-500">
               Showing open sessions and sessions from the last 14 days. Manual
               changes require a reason and are added to the audit log.
             </p>
+            </div>
+            <span className="rounded-full bg-[var(--brand-tint)] px-3 py-1 text-xs font-semibold text-[var(--brand-deep)]">
+              {sessions.length} {sessions.length === 1 ? "session" : "sessions"}
+            </span>
           </div>
           {sessions.length ? (
             <div className="space-y-5">
@@ -268,11 +298,32 @@ async function StaffAttendance({
                     .map(({ entry }) => entry.ipAddress)
                     .filter((ipAddress): ipAddress is string => Boolean(ipAddress)),
                 );
+                const attendanceStatuses = sessionEnrollments.map(({ student }) =>
+                  records?.get(student.id)?.status ?? null,
+                );
+                const presentCount = attendanceStatuses.filter((status) =>
+                  ["PRESENT", "LATE"].includes(status ?? ""),
+                ).length;
+                const absentCount = attendanceStatuses.filter(
+                  (status) => status === "ABSENT",
+                ).length;
+                const excusedCount = attendanceStatuses.filter(
+                  (status) => status === "EXCUSED",
+                ).length;
+                const notRecordedCount = attendanceStatuses.filter(
+                  (status) => status === null,
+                ).length;
+                const pendingCount = attendanceStatuses.filter(
+                  (status) => status === "PENDING_VERIFICATION",
+                ).length;
+                const manualOverrideCount = attendanceStatuses.filter(
+                  (status) => status === "MANUAL_OVERRIDE",
+                ).length;
 
                 return (
                   <article
                     key={session.id}
-                    className="rounded-xl border border-slate-200 bg-white p-5 sm:p-6"
+                    className="min-w-0 rounded-xl border border-slate-200 bg-white p-4 shadow-sm sm:p-5"
                   >
                     <div className="flex flex-col justify-between gap-3 sm:flex-row sm:items-start">
                       <div>
@@ -320,15 +371,45 @@ async function StaffAttendance({
                       isOpen={session.isOpen}
                     />
 
-                    <div className="mt-5 border-t border-slate-100 pt-4">
-                      <h3 className="text-sm font-semibold">Class attendance</h3>
+                    <section className="mt-5 rounded-xl border border-[var(--line)] bg-slate-50 p-3 sm:p-4">
+                      <div className="flex flex-wrap items-center justify-between gap-3">
+                        <div>
+                          <h3 className="text-sm font-semibold text-[var(--ink)]">Class register</h3>
+                          <p className="mt-1 text-xs text-[var(--muted)]">
+                            Review and record each student&apos;s attendance
+                          </p>
+                        </div>
+                        <div className="flex flex-wrap gap-2 text-xs">
+                          <span className="rounded-full bg-emerald-50 px-2.5 py-1 font-semibold text-emerald-800">
+                            {presentCount} present / late
+                          </span>
+                          <span className="rounded-full bg-rose-50 px-2.5 py-1 font-semibold text-rose-700">
+                            {absentCount} absent
+                          </span>
+                          <span className="rounded-full bg-sky-50 px-2.5 py-1 font-semibold text-sky-800">
+                            {excusedCount} excused
+                          </span>
+                          <span className="rounded-full bg-amber-50 px-2.5 py-1 font-semibold text-amber-800">
+                            {pendingCount} pending review
+                          </span>
+                          <span className="rounded-full bg-violet-50 px-2.5 py-1 font-semibold text-violet-800">
+                            {manualOverrideCount} manual override
+                          </span>
+                          <span className="rounded-full bg-slate-100 px-2.5 py-1 font-semibold text-slate-700">
+                            {notRecordedCount} not recorded
+                          </span>
+                          <span className="rounded-full bg-white px-2.5 py-1 font-semibold text-slate-600 ring-1 ring-slate-200">
+                            {sessionEnrollments.length} enrolled
+                          </span>
+                        </div>
+                      </div>
                       {sessionEnrollments.length ? (
-                        <div className="mt-2">
+                        <div className="mt-3 divide-y divide-[var(--line)] overflow-hidden rounded-lg border border-[var(--line)] bg-white">
                           {sessionEnrollments.map(({ student }) => {
                             const record = records?.get(student.id);
 
                             return (
-                              <div key={student.id}>
+                              <div key={student.id} className="px-3 py-2 sm:px-4">
                                 <ManualAttendanceForm
                                   sessionId={session.id}
                                   student={{
@@ -340,12 +421,12 @@ async function StaffAttendance({
                                   currentStatus={record?.status}
                                 />
                                 {record ? (
-                                  <p className="pb-2 text-[11px] text-slate-400 sm:pl-1">
-                                    Current: {record.status.replaceAll("_", " ")}{" "}
-                                    via {record.method.replaceAll("_", " ")} at{" "}
+                                  <p className="pb-1 text-[11px] leading-5 text-[var(--muted)] sm:pl-1">
+                                    Saved as {record.status.replaceAll("_", " ")} via{" "}
+                                    {record.method.replaceAll("_", " ")} ·{" "}
                                     {formatDate(record.markedAt)}
                                     {record.overrideReason
-                                      ? ` — ${record.overrideReason}`
+                                      ? ` · ${record.overrideReason}`
                                       : ""}
                                   </p>
                                 ) : null}
@@ -354,12 +435,11 @@ async function StaffAttendance({
                           })}
                         </div>
                       ) : (
-                        <p className="mt-2 text-sm text-slate-500">
-                          No active students are enrolled in this class and
-                          academic year.
+                        <p className="mt-3 rounded-lg border border-dashed border-[var(--line-strong)] bg-white px-4 py-6 text-center text-sm text-[var(--muted)]">
+                          No active students are enrolled in this class and academic year.
                         </p>
                       )}
-                    </div>
+                    </section>
                     {qrAudit.length ? (
                       <details className="mt-4 rounded-lg border border-amber-200 bg-amber-50/60 p-4">
                         <summary className="cursor-pointer text-sm font-semibold text-slate-800">
@@ -401,8 +481,28 @@ async function StaffAttendance({
             </EmptyState>
           )}
         </section>
-      </div>
-    </main>
+          </div>
+        </div>
+      </main>
+    </>
+  );
+}
+
+function AttendanceSummary({
+  label,
+  value,
+  detail,
+}: {
+  label: string;
+  value: string;
+  detail: string;
+}) {
+  return (
+    <article className="rounded-xl border border-[var(--line)] bg-white p-4 shadow-[0_1px_2px_rgb(20_33_26/4%)]">
+      <p className="text-xs font-medium text-[var(--muted)]">{label}</p>
+      <p className="mt-1 text-2xl font-bold tabular-nums text-[var(--ink)]">{value}</p>
+      <p className="mt-1 text-xs text-[var(--muted)]">{detail}</p>
+    </article>
   );
 }
 
@@ -421,13 +521,17 @@ async function StudentAttendance({ userId }: { userId: string }) {
 
   if (!student) {
     return (
-      <main className="workspace-page mx-auto min-h-screen max-w-4xl px-5 py-8 sm:px-8 sm:py-10">
-        <WorkspaceHeader subtitle="Student attendance" />
-        <EmptyState>
-          Your account does not have an active student profile. Contact your
-          administrator.
-        </EmptyState>
-      </main>
+      <>
+        <WorkspaceHeader subtitle="My attendance" />
+        <main className="workspace-page">
+          <div className="mx-auto max-w-[100rem]">
+            <EmptyState>
+              Your account does not have an active student profile. Contact your
+              administrator.
+            </EmptyState>
+          </div>
+        </main>
+      </>
     );
   }
 
@@ -475,80 +579,120 @@ async function StudentAttendance({ userId }: { userId: string }) {
       })
     : [];
 
+  const recordedSessions = sessions.filter((session) => session.records.length > 0).length;
+  const upcomingSessions = sessions.filter((session) => session.startsAt > now).length;
+  const presentSessions = sessions.filter((session) =>
+    ["PRESENT", "LATE"].includes(session.records[0]?.status ?? ""),
+  ).length;
+
   return (
-    <main className="workspace-page mx-auto min-h-screen max-w-4xl px-5 py-8 text-slate-900 sm:px-8 sm:py-10">
-      <WorkspaceHeader subtitle={`Attendance · ${student.studentNumber}`} />
-      <section className="mt-7 rounded-xl border border-slate-200 bg-white p-5 sm:p-6">
-        <h1 className="text-lg font-semibold">Check in to class</h1>
-        <p className="mt-1 text-sm leading-5 text-slate-500">
-          Scan your instructor&apos;s active code or enter its code manually.
-          Check-in is available only during the session time.
-        </p>
-        <div className="mt-5">
-          <QrCheckIn />
-        </div>
-      </section>
-      <section className="mt-8">
-        <div className="flex flex-wrap items-center justify-between gap-3">
-          <h2 className="text-lg font-semibold">Attendance history</h2>
-          <a
-            href="/attendance/export"
-            className="inline-flex items-center gap-2 rounded-lg border border-slate-300 bg-white px-3 py-2 text-xs font-semibold text-slate-700 hover:bg-slate-50"
-          >
-            <Download size={15} aria-hidden="true" />
-            Export my attendance
-          </a>
-        </div>
-        {sessions.length ? (
-          <div className="mt-3 space-y-3">
-            {sessions.map((session) => {
-              const record = session.records[0];
-              return (
-                <article
-                  key={session.id}
-                  className="flex flex-col justify-between gap-2 rounded-xl border border-slate-200 bg-white p-4 sm:flex-row sm:items-center"
-                >
-                  <div>
-                    <p className="text-sm font-semibold">
-                      {session.title} · {session.courseOffering.course.code}
-                    </p>
-                    <p className="mt-1 text-xs text-slate-500">
-                      {session.courseOffering.course.title} ·{" "}
-                      {session.courseOffering.academicClass.code} ·{" "}
-                      {session.courseOffering.academicYear.code}
-                    </p>
-                    <p className="mt-1 text-xs text-slate-500">
-                      {formatDate(session.startsAt)} (Ghana time, GMT)
-                    </p>
-                  </div>
-                  <span
-                    className={`w-fit rounded-full px-2.5 py-1 text-xs font-medium ${
-                      record
-                        ? "bg-emerald-50 text-emerald-800"
-                        : session.isOpen || session.startsAt > now
-                          ? "bg-blue-50 text-blue-800"
-                          : "bg-slate-100 text-slate-600"
-                    }`}
-                  >
-                    {record
-                      ? record.status.replaceAll("_", " ")
-                      : session.startsAt > now
-                        ? "Upcoming"
-                        : session.isOpen
+    <>
+      <WorkspaceHeader subtitle="My attendance" />
+      <main className="workspace-page">
+        <div className="mx-auto max-w-[100rem]">
+          <section className="border-b border-[var(--line)] pb-6">
+            <p className="mb-2 text-sm font-semibold text-[var(--brand)]">Student workspace</p>
+            <h1>My attendance</h1>
+            <p className="mt-2 text-sm text-[var(--muted)]">
+              Student number: <span className="font-semibold text-[var(--ink)]">{student.studentNumber}</span>
+            </p>
+            <p className="mt-2 max-w-2xl text-sm leading-6 text-[var(--muted)]">
+              Check in to your classes using your instructor&apos;s active QR code and review your recent attendance records.
+            </p>
+          </section>
+
+          <section aria-label="Attendance summary" className="mt-6 grid gap-3 sm:grid-cols-2 xl:grid-cols-4">
+            <AttendanceSummary label="Recent sessions" value={String(sessions.length)} detail="Sessions in the last 30 days" />
+            <AttendanceSummary label="Recorded attendance" value={String(recordedSessions)} detail="Sessions with a saved record" />
+            <AttendanceSummary label="Present or late" value={String(presentSessions)} detail="Recorded as present or late" />
+            <AttendanceSummary label="Upcoming sessions" value={String(upcomingSessions)} detail="Scheduled to start later" />
+          </section>
+
+          <section className="mt-7 rounded-xl border border-[var(--line)] bg-white p-5 shadow-[0_1px_2px_rgb(20_33_26/4%)] sm:p-6">
+            <div className="mb-5">
+              <p className="text-xs font-semibold uppercase tracking-wide text-[var(--brand)]">Class check-in</p>
+              <h2 className="mt-1 text-lg font-semibold">Check in to class</h2>
+              <p className="mt-1 max-w-2xl text-sm leading-6 text-[var(--muted)]">
+                Scan your instructor&apos;s active code or enter the code manually. Check-in is available only during the session time.
+              </p>
+            </div>
+            <QrCheckIn />
+          </section>
+
+          <section className="mt-8">
+            <div className="flex flex-wrap items-end justify-between gap-3">
+              <div>
+                <h2 className="text-lg font-semibold">Attendance history</h2>
+                <p className="mt-1 text-sm text-[var(--muted)]">
+                  Your attendance activity across active enrolments
+                </p>
+              </div>
+              <a
+                href="/attendance/export"
+                className="inline-flex items-center gap-2 rounded-lg border border-[var(--line-strong)] bg-white px-3 py-2 text-xs font-semibold text-[var(--brand-deep)] hover:bg-[#f8faf7]"
+              >
+                <Download size={15} aria-hidden="true" />
+                Export my attendance
+              </a>
+            </div>
+            {sessions.length ? (
+              <div className="mt-4 grid gap-3 xl:grid-cols-2">
+                {sessions.map((session) => {
+                  const record = session.records[0];
+                  const statusLabel = record
+                    ? record.status.replaceAll("_", " ")
+                    : session.startsAt > now
+                      ? "Upcoming"
+                      : session.isOpen
                         ? "Not checked in"
-                        : "No record"}
-                  </span>
-                </article>
-              );
-            })}
-          </div>
-        ) : (
-          <EmptyState>
-            There are no recent attendance sessions for your active enrolments.
-          </EmptyState>
-        )}
-      </section>
-    </main>
+                        : "No record";
+                  const statusClass = record
+                    ? "bg-emerald-50 text-emerald-800"
+                    : session.startsAt > now || session.isOpen
+                      ? "bg-amber-50 text-amber-800"
+                      : "bg-slate-100 text-slate-600";
+
+                  return (
+                    <article
+                      key={session.id}
+                      className="flex min-w-0 flex-col justify-between gap-4 rounded-xl border border-[var(--line)] bg-white p-4 shadow-[0_1px_2px_rgb(20_33_26/4%)] sm:flex-row sm:items-center sm:p-5"
+                    >
+                      <div className="min-w-0">
+                        <div className="flex flex-wrap items-center gap-2">
+                          <h3 className="text-sm font-semibold text-[var(--ink)]">{session.title}</h3>
+                          <span className="rounded-md bg-[var(--brand-tint)] px-2 py-0.5 text-[11px] font-semibold text-[var(--brand-deep)]">
+                            {session.courseOffering.course.code}
+                          </span>
+                        </div>
+                        <p className="mt-1 text-sm text-[var(--muted)]">{session.courseOffering.course.title}</p>
+                        <p className="mt-1 text-xs text-[var(--muted)]">
+                          {session.courseOffering.academicClass.code} · {session.courseOffering.academicYear.code}
+                        </p>
+                        <p className="mt-2 text-xs text-[var(--muted)]">
+                          {formatDate(session.startsAt)} (Ghana time, GMT)
+                        </p>
+                        {record ? (
+                          <p className="mt-1 text-[11px] text-[var(--muted)]">
+                            Recorded {formatDate(record.markedAt)} · {record.method.replaceAll("_", " ")}
+                          </p>
+                        ) : null}
+                      </div>
+                      <span className={`w-fit shrink-0 rounded-full px-3 py-1 text-xs font-semibold ${statusClass}`}>
+                        {statusLabel}
+                      </span>
+                    </article>
+                  );
+                })}
+              </div>
+            ) : (
+              <EmptyState>
+                There are no recent attendance sessions for your active enrolments.
+              </EmptyState>
+            )}
+          </section>
+        </div>
+      </main>
+    </>
   );
 }
 
@@ -580,13 +724,7 @@ function EmptyState({ children }: { children: ReactNode }) {
 }
 
 function AttendanceLoading() {
-  return (
-    <main className="mx-auto max-w-4xl px-5 py-10" aria-busy="true">
-      <div className="h-5 w-48 animate-pulse rounded bg-slate-200" />
-      <div className="mt-8 h-48 animate-pulse rounded-xl bg-slate-100" />
-      <span className="sr-only">Loading attendance</span>
-    </main>
-  );
+  return <PageSkeleton rows={5} />;
 }
 
 function formatDate(date: Date) {

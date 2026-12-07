@@ -10,6 +10,7 @@ import {
 import { getCurrentUser } from "@/lib/current-user";
 import { prisma } from "@/lib/prisma";
 import { WorkspaceHeader } from "@/app/workspace-header";
+import { PageSkeleton } from "@/components/ui/workspace-skeleton";
 
 export default function UserManagementPage() {
   return (
@@ -85,15 +86,12 @@ async function UserManagementContent() {
           </div>
         </div>
 
-        <div className="mt-7">
+        <div className="mt-6 grid items-start gap-4 xl:grid-cols-2">
           <ProvisionUserForm programmes={programmes} />
-        </div>
-
-        <div className="mt-7">
           <BulkProvisionStudentsForm programmes={programmes} />
         </div>
 
-        <section className="mt-8">
+        <section className="mt-6">
           <div className="mb-3 flex items-end justify-between">
             <div>
               <h2 className="text-lg font-semibold">Recent accounts</h2>
@@ -105,9 +103,9 @@ async function UserManagementContent() {
           </div>
           {users.length ? (
             <div className="overflow-hidden rounded-xl border border-slate-200 bg-white">
-              <div className="overflow-x-auto">
+              <div className="max-h-[32rem] overflow-auto">
                 <table className="w-full min-w-[640px] text-left text-sm">
-                  <thead className="bg-slate-50 text-xs uppercase tracking-wide text-slate-500">
+                  <thead className="sticky top-0 z-10 bg-slate-50 text-xs uppercase tracking-wide text-slate-500">
                     <tr>
                       <th className="px-4 py-3 font-semibold">User</th>
                       <th className="px-4 py-3 font-semibold">Role</th>
@@ -179,12 +177,7 @@ async function UserManagementContent() {
 }
 
 function UserManagementLoading() {
-  return (
-    <main className="mx-auto max-w-5xl px-5 py-10" aria-busy="true">
-      <div className="h-5 w-48 animate-pulse rounded bg-slate-200" />
-      <div className="mt-8 h-64 animate-pulse rounded-xl bg-slate-100" />
-    </main>
-  );
+  return <PageSkeleton rows={6} />;
 }
 
 function formatDate(value: Date) {

@@ -523,7 +523,7 @@ export function QuizRunner({
     <>
       <IntegrityMonitor sessionId={sessionId} />
 
-      <div className="mb-6 flex justify-end">
+      <div className="mb-5 flex justify-end">
         <p className="rounded-full border border-white/15 bg-white/10 px-4 py-2 text-sm font-bold text-white/90">
           Question {current.questionIndex + 1} of {totalQuestions}
         </p>
@@ -538,7 +538,7 @@ export function QuizRunner({
         aria-valuenow={current.questionIndex + 1}
       >
         <div
-          className="h-full rounded-full bg-[#d6ad2b] transition-[width]"
+          className="h-full rounded-full bg-[#e4c45c] transition-[width] shadow-[0_0_12px_rgba(228,196,92,0.35)]"
           style={{
             width: `${((current.questionIndex + 1) / totalQuestions) * 100}%`,
           }}
@@ -554,9 +554,9 @@ export function QuizRunner({
         </p>
       ) : null}
 
-      <div className="rounded-3xl border border-white/10 bg-white/[0.07] p-5 shadow-2xl backdrop-blur sm:p-8">
-        <div className="rounded-2xl bg-white p-5 text-[#17213d] shadow-inner sm:p-8">
-          <p className="mb-3 text-xs font-extrabold uppercase tracking-[0.16em] text-[#005531]">
+      <div className="rounded-3xl border border-white/15 bg-white/[0.08] p-4 shadow-2xl backdrop-blur sm:p-7">
+        <div className="rounded-2xl bg-white p-6 text-[#17213d] shadow-sm sm:p-9">
+          <p className="mb-3 text-xs font-extrabold uppercase tracking-[0.16em] text-[#006b3f]">
             Your question
           </p>
 
@@ -676,12 +676,12 @@ export function QuizRunner({
 
                       <span
                         aria-hidden="true"
-                        className="flex size-10 shrink-0 items-center justify-center rounded-xl bg-black/15 text-sm font-black"
+                        className={`flex size-10 shrink-0 items-center justify-center rounded-xl text-sm font-black ${selected ? "bg-[#006b3f] text-white" : "bg-slate-100 text-slate-600"}`}
                       >
                         {String.fromCharCode(65 + index)}
                       </span>
 
-                      <span className="text-base font-bold leading-6 sm:text-lg">
+                      <span className="text-base font-semibold leading-6 sm:text-lg">
                         {option.text}
                       </span>
                     </label>
@@ -725,7 +725,7 @@ export function QuizRunner({
               remainingSeconds === 0 ||
               (isVideo && videoStatus !== "ready")
             }
-            className="w-full rounded-xl bg-white px-5 py-4 text-base font-extrabold text-[#142044] shadow-lg transition hover:bg-blue-50 disabled:cursor-not-allowed disabled:opacity-60 sm:w-auto sm:min-w-48"
+            className="w-full rounded-xl bg-[#e4c45c] px-5 py-4 text-base font-extrabold text-[#073b29] shadow-lg transition hover:bg-[#f0d778] disabled:cursor-not-allowed disabled:opacity-60 sm:w-auto sm:min-w-52"
           >
             {submitting
               ? "Saving…"

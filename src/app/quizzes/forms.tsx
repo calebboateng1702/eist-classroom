@@ -992,11 +992,65 @@ export function GradeShortAnswerForm({
   );
 }
 
+function DeleteProctoringSnapshotButton({
+  sessionId,
+  snapshotId,
+}: {
+  sessionId: string;
+  snapshotId: string;
+}) {
+  const router = useRouter();
+  const [isDeleting, setIsDeleting] = useState(false);
+  const [error, setError] = useState("");
+
+  async function handleDelete() {
+    if (!window.confirm("Permanently delete this webcam snapshot? This cannot be undone.")) {
+      return;
+    }
+
+    setIsDeleting(true);
+    setError("");
+    try {
+      const response = await fetch(
+        `/api/quizzes/attempt/${sessionId}/proctoring/${snapshotId}`,
+        { method: "DELETE" },
+      );
+      const payload = (await response.json().catch(() => null)) as
+        | { error?: string; success?: boolean }
+        | null;
+      if (!response.ok || !payload?.success) {
+        throw new Error(payload?.error ?? "The snapshot could not be deleted.");
+      }
+      router.refresh();
+    } catch (deleteError) {
+      setError(deleteError instanceof Error ? deleteError.message : "The snapshot could not be deleted.");
+    } finally {
+      setIsDeleting(false);
+    }
+  }
+
+  return (
+    <div className="mt-3">
+      <button
+        type="button"
+        onClick={handleDelete}
+        disabled={isDeleting}
+        className="rounded-lg border border-red-200 px-3 py-2 text-xs font-semibold text-red-700 hover:bg-red-50 disabled:cursor-not-allowed disabled:opacity-60"
+      >
+        {isDeleting ? "Deleting snapshot…" : "Delete snapshot"}
+      </button>
+      {error ? <p role="alert" className="mt-2 text-xs text-red-700">{error}</p> : null}
+    </div>
+  );
+}
+
 export function ProctoringSnapshotReviewForm({
+  sessionId,
   snapshotId,
   outcome,
   note,
 }: {
+  sessionId: string;
   snapshotId: string;
   outcome: "NO_CONCERN" | "NEEDS_FOLLOW_UP" | "INCONCLUSIVE" | null;
   note: string;
@@ -1040,6 +1094,7 @@ export function ProctoringSnapshotReviewForm({
       <div className="mt-2">
         <ActionMessage state={state} />
       </div>
+      <DeleteProctoringSnapshotButton sessionId={sessionId} snapshotId={snapshotId} />
     </div>
   );
 }

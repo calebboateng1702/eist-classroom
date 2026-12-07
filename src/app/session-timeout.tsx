@@ -6,7 +6,7 @@ import { usePathname, useRouter } from "next/navigation";
 import { authClient } from "@/lib/auth-client";
 
 const IDLE_LIMIT_MS = 15 * 60 * 1000;
-const WARNING_PERIOD_MS = 2 * 60 * 1000;
+const WARNING_PERIOD_MS = 60 * 1000;
 const HEARTBEAT_INTERVAL_MS = 60 * 1000;
 
 export function SessionTimeout() {
@@ -153,6 +153,7 @@ const sendHeartbeat = useCallback(
 
     const events: Array<keyof WindowEventMap> = [
       "pointerdown",
+      "pointermove",
       "keydown",
       "scroll",
       "touchstart",

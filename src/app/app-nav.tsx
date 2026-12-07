@@ -126,11 +126,6 @@ export function SidebarNav(props: { items: NavEntry[]; groups: NavGroup[]; unrea
 
 export function MobileNav(props: { items: NavEntry[]; groups: NavGroup[]; unread: number }) {
   const [open, setOpen] = useState(false);
-  const [mounted, setMounted] = useState(false);
-
-  useEffect(() => {
-    setMounted(true);
-  }, []);
 
   useEffect(() => {
     if (!open) return;
@@ -161,7 +156,7 @@ export function MobileNav(props: { items: NavEntry[]; groups: NavGroup[]; unread
       >
         <Menu size={20} aria-hidden="true" />
       </button>
-      {mounted && open
+      {open
         ? createPortal(
             <div
               id="eist-mobile-navigation"
@@ -181,7 +176,7 @@ export function MobileNav(props: { items: NavEntry[]; groups: NavGroup[]; unread
                   <span className="app-brand-mark">
                     <GraduationCap size={20} strokeWidth={1.9} aria-hidden="true" />
                   </span>
-                  <span className="app-brand-name">EIST Classroom</span>
+                  <span className="app-brand-copy"><span className="app-brand-name">EIST Classroom</span><span className="app-brand-caption">Department learning portal</span></span>
                   <button
                     type="button"
                     className="app-icon-button app-drawer-close"

@@ -588,3 +588,246 @@ body {
   font-size: 0.6875rem;
   font-weight: 600;
 }
+
+/* ------------------------------------------------------- mobile overflow */
+
+html,
+body {
+  width: 100%;
+  max-width: 100%;
+  overflow-x: clip;
+}
+
+.workspace-page {
+  width: 100%;
+  min-width: 0;
+  overflow-x: clip;
+}
+
+.workspace-page > *,
+.workspace-page section,
+.workspace-page article,
+.workspace-page form,
+.workspace-page label {
+  min-width: 0;
+}
+
+.workspace-page input:not([type="checkbox"]):not([type="radio"]),
+.workspace-page select,
+.workspace-page textarea {
+  width: 100%;
+  min-width: 0;
+  max-width: 100%;
+}
+
+.app-topbar {
+  right: 0;
+  width: auto;
+  min-width: 0;
+  max-width: none;
+}
+
+@media (min-width: 1024px) {
+  .app-topbar {
+    left: var(--sidebar-w);
+    right: 0;
+    width: auto;
+  }
+}
+
+.app-topbar > * {
+  min-width: 0;
+}
+
+.app-topbar-title {
+  flex: 1 1 auto;
+}
+
+.app-topbar-actions {
+  display: flex;
+  flex: 0 0 auto;
+  flex-shrink: 0;
+  align-items: center;
+  gap: 0.5rem;
+  margin-left: auto;
+  visibility: visible;
+  opacity: 1;
+}
+
+.app-topbar-actions > * {
+  flex: 0 0 auto;
+}
+
+.app-user {
+  position: relative;
+  min-width: max-content;
+}
+/* -------------------------------------------------- interface refresh */
+
+.skeleton {
+  border-radius: 0.55rem;
+  background: linear-gradient(
+    100deg,
+    #e7ece7 20%,
+    #f4f6f3 38%,
+    #e7ece7 56%
+  );
+  background-size: 220% 100%;
+  animation: eist-skeleton-shimmer 1.45s ease-in-out infinite;
+}
+
+.workspace-skeleton-card {
+  min-width: 0;
+  border: 1px solid var(--line);
+  border-radius: 1rem;
+  background: var(--surface);
+  padding: 1.1rem;
+}
+
+.workspace-stat-card {
+  min-width: 0;
+  border: 1px solid var(--line);
+  border-radius: 0.9rem;
+  background: var(--surface);
+  padding: 1rem 1.1rem;
+  box-shadow: 0 1px 2px rgb(20 33 26 / 4%);
+}
+
+.workspace-action-link {
+  display: flex;
+  min-width: 0;
+  min-height: 5.5rem;
+  flex-direction: column;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 0.5rem;
+  border: 1px solid var(--line);
+  border-radius: 0.85rem;
+  background: var(--surface);
+  padding: 0.7rem;
+  transition: border-color 140ms ease, background-color 140ms ease, transform 140ms ease;
+}
+
+.workspace-action-link:hover {
+  border-color: #b9d5c2;
+  background: #fbfdfb;
+  transform: translateY(-1px);
+}
+
+@keyframes eist-skeleton-shimmer {
+  to { background-position: -220% 0; }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .skeleton { animation: none; }
+}
+
+/* Workspace navigation refinements */
+.app-brand-copy {
+  display: flex;
+  min-width: 0;
+  flex-direction: column;
+  gap: 0.12rem;
+}
+
+.app-brand-name {
+  line-height: 1.1;
+}
+
+.app-brand-caption {
+  color: #9bb2a3;
+  font-size: 0.625rem;
+  font-weight: 500;
+  letter-spacing: 0.015em;
+  line-height: 1.2;
+}
+
+.app-nav {
+  padding-top: 1rem;
+}
+
+.app-nav-heading {
+  margin-top: 1.1rem;
+  margin-bottom: 0.45rem;
+  font-size: 0.65rem;
+  font-weight: 700;
+  letter-spacing: 0.09em;
+  text-transform: uppercase;
+}
+
+.app-nav-link {
+  min-height: 2.55rem;
+  margin-inline: 0.65rem;
+  padding-inline: 0.8rem;
+  border: 1px solid transparent;
+}
+
+.app-nav-link[data-active="true"] {
+  border-color: rgb(214 173 43 / 18%);
+  background: linear-gradient(90deg, rgb(214 173 43 / 15%), rgb(255 255 255 / 5%));
+}
+
+.app-nav-link[data-active="true"]::before {
+  left: -0.65rem;
+  width: 3px;
+}
+
+.app-topbar {
+  box-shadow: 0 1px 0 rgb(20 33 26 / 2%);
+}
+
+.app-user-button {
+  min-height: 2.6rem;
+}
+
+@media (max-width: 480px) {
+  .app-topbar {
+    padding-inline: 0.75rem;
+  }
+
+  .app-topbar-title {
+    font-size: 0.875rem;
+  }
+}
+
+/* Compact lecturer assessment workspace */
+.workspace-disclosure {
+  overflow: clip;
+}
+
+.workspace-disclosure > summary {
+  list-style: none;
+  display: flex;
+  min-height: 3.25rem;
+  align-items: center;
+  justify-content: space-between;
+  gap: 1rem;
+}
+
+.workspace-disclosure > summary::-webkit-details-marker {
+  display: none;
+}
+
+.workspace-disclosure > summary::after {
+  content: "+";
+  display: inline-flex;
+  width: 1.7rem;
+  height: 1.7rem;
+  flex: 0 0 auto;
+  align-items: center;
+  justify-content: center;
+  border: 1px solid var(--line);
+  border-radius: 0.5rem;
+  color: var(--brand);
+  font-size: 1.1rem;
+  line-height: 1;
+}
+
+.workspace-disclosure[open] > summary::after {
+  content: "−";
+}
+
+.workspace-page article[class*="rounded-xl"][class*="border"][class*="bg-white"] {
+  min-width: 0;
+}
+

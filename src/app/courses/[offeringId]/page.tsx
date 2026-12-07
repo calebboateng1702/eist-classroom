@@ -175,6 +175,8 @@ async function CourseDetailsContent({ params }: CourseDetailsProps) {
           title: true,
           description: true,
           externalUrl: true,
+          fileUrl: true,
+          fileName: true,
           createdAt: true,
           uploadedBy: { select: { firstName: true, lastName: true } },
         },
@@ -242,67 +244,100 @@ async function CourseDetailsContent({ params }: CourseDetailsProps) {
   );
 
   return (
-    <main className="workspace-page mx-auto min-h-screen max-w-6xl px-5 py-8 text-slate-900 sm:px-8 sm:py-10">
-      <WorkspaceHeader subtitle="Course details" />
+    <main className="workspace-page">
+      <div className="mx-auto max-w-[100rem]">
+        <WorkspaceHeader subtitle="Course details" />
 
-      <header className="mt-5 rounded-2xl bg-[#004b2b] p-6 text-white shadow-[0_24px_70px_-34px_rgba(16,42,67,0.72)] ring-1 ring-white/10 sm:p-8">
-        <p className="text-xs font-semibold tracking-wide text-blue-200">
-          {offering.course.code}
-        </p>
-        <h1 className="mt-2 text-2xl font-semibold sm:text-3xl">
-          {offering.course.title}
-        </h1>
-        <p className="mt-3 text-sm text-blue-100">
-          {offering.academicClass.code} — {offering.academicClass.name}
-          {" · "}
-          {offering.academicYear.code}, {offering.semester.name}
-        </p>
-        <div className="mt-4 flex flex-wrap gap-2 text-xs">
-          <span className="rounded-full border border-white/20 bg-white/10 px-3 py-1">
-            {offering.course.creditHours} credit hours
-          </span>
-          <span className="rounded-full border border-white/20 bg-white/10 px-3 py-1">
-            {offering.semester.startsAt.toLocaleDateString("en-GH", {
-              dateStyle: "medium",
-              timeZone: "Africa/Accra",
-            })}
-            {" – "}
-            {offering.semester.endsAt.toLocaleDateString("en-GH", {
-              dateStyle: "medium",
-              timeZone: "Africa/Accra",
-            })}
-          </span>
-          {offering.academicYear.isCurrent ? (
-            <span className="rounded-full bg-emerald-300/20 px-3 py-1 text-emerald-100">
-              Current academic year
-            </span>
-          ) : null}
-        </div>
-      </header>
+        <header className="mt-6 rounded-2xl bg-[#0e2a1c] p-6 text-white shadow-sm sm:p-8">
+          <div className="flex flex-wrap items-start justify-between gap-5">
+            <div className="min-w-0">
+              <p className="text-xs font-semibold uppercase tracking-[0.12em] text-emerald-200">
+                {offering.course.code} · Course workspace
+              </p>
+              <h1 className="mt-2 text-2xl font-bold leading-tight sm:text-3xl">
+                {offering.course.title}
+              </h1>
+              <p className="mt-3 text-sm text-emerald-50/90">
+                {offering.academicClass.code} — {offering.academicClass.name}
+                {" · "}
+                {offering.academicYear.code}, {offering.semester.name}
+              </p>
+              <div className="mt-4 flex flex-wrap gap-2 text-xs">
+                <span className="rounded-full border border-white/20 bg-white/10 px-3 py-1.5">
+                  {offering.course.creditHours} credit hours
+                </span>
+                <span className="rounded-full border border-white/20 bg-white/10 px-3 py-1.5">
+                  {offering.semester.startsAt.toLocaleDateString("en-GH", {
+                    dateStyle: "medium",
+                    timeZone: "Africa/Accra",
+                  })}
+                  {" – "}
+                  {offering.semester.endsAt.toLocaleDateString("en-GH", {
+                    dateStyle: "medium",
+                    timeZone: "Africa/Accra",
+                  })}
+                </span>
+                {offering.academicYear.isCurrent ? (
+                  <span className="rounded-full bg-emerald-300/20 px-3 py-1.5 text-emerald-100">
+                    Current academic year
+                  </span>
+                ) : null}
+              </div>
+            </div>
+            <Link
+              href="/courses"
+              className="inline-flex shrink-0 items-center rounded-lg border border-white/25 px-4 py-2.5 text-sm font-semibold text-white transition hover:bg-white/10"
+            >
+              Back to courses
+            </Link>
+          </div>
+          <nav aria-label="Course sections" className="mt-7 flex flex-wrap gap-2 border-t border-white/15 pt-4 text-xs font-semibold">
+            {[
+              ["Assignments", "#assignments"],
+              ["Quizzes", "#quizzes"],
+              ["Materials", "#materials"],
+              ["Announcements", "#announcements"],
+              ["Attendance", "#attendance"],
+              ["Forum", "#forum"],
+            ].map(([label, href]) => (
+              <a key={href} href={href} className="rounded-md bg-white/10 px-3 py-2 text-white transition hover:bg-white/20">
+                {label}
+              </a>
+            ))}
+          </nav>
+        </header>
 
-      {offering.course.description ? (
-        <section className="mt-5 rounded-xl border border-slate-200 bg-white p-5">
-          <h2 className="font-semibold">About this course</h2>
-          <p className="mt-2 whitespace-pre-wrap text-sm leading-6 text-slate-600">
-            {offering.course.description}
-          </p>
-          {offering.course.programme ? (
-            <p className="mt-3 text-xs text-slate-500">
-              Programme: {offering.course.programme.code} —{" "}
-              {offering.course.programme.name}
-            </p>
-          ) : null}
+        <section aria-label="Course activity overview" className="mt-5 grid gap-3 sm:grid-cols-2 xl:grid-cols-4">
+          <CourseActivityMetric label="Assignments" value={assignments.length} detail="Published tasks" />
+          <CourseActivityMetric label="Quizzes" value={quizzes.length} detail="Available assessments" />
+          <CourseActivityMetric label="Learning materials" value={materials.length} detail="Shared resources" />
+          <CourseActivityMetric label="Attendance sessions" value={sessions.length} detail="Class sessions" />
         </section>
-      ) : null}
 
-      <section className="mt-5 rounded-xl border border-slate-200 bg-white p-5">
-        <h2 className="font-semibold">Teaching team</h2>
+      <div className="mt-5 grid items-start gap-4 lg:grid-cols-2">
+        {offering.course.description ? (
+          <section className="self-start rounded-xl border border-[var(--line)] bg-white p-5">
+            <h2 className="font-semibold text-[var(--ink)]">About this course</h2>
+            <p className="mt-2 whitespace-pre-wrap text-sm leading-6 text-[var(--muted)]">
+              {offering.course.description}
+            </p>
+            {offering.course.programme ? (
+              <p className="mt-3 text-xs text-[var(--muted)]">
+                Programme: {offering.course.programme.code} —{" "}
+                {offering.course.programme.name}
+              </p>
+            ) : null}
+          </section>
+        ) : null}
+
+      <section className={`self-start rounded-xl border border-[var(--line)] bg-white p-5 ${offering.course.description ? "" : "lg:col-span-2"}`}>
+        <h2 className="font-semibold text-[var(--ink)]">Teaching team</h2>
         {offering.staff.length ? (
           <ul className="mt-3 grid gap-3 sm:grid-cols-2">
             {offering.staff.map(({ user: teacher }) => (
               <li
                 key={teacher.email}
-                className="rounded-lg bg-slate-50 px-4 py-3"
+                className="rounded-lg bg-[#f7f9f7] px-4 py-3"
               >
                 <p className="text-sm font-semibold">
                   {teacher.firstName} {teacher.lastName}
@@ -322,9 +357,10 @@ async function CourseDetailsContent({ params }: CourseDetailsProps) {
           </p>
         )}
       </section>
+      </div>
 
-      <div className="mt-6 grid gap-5 lg:grid-cols-2">
-        <ActivitySection
+      <div className="mt-6 grid items-start gap-5 lg:grid-cols-2">
+        <ActivitySection id="assignments"
           icon={ClipboardList}
           title="Assignments"
           href="/assignments"
@@ -364,7 +400,7 @@ async function CourseDetailsContent({ params }: CourseDetailsProps) {
           })}
         </ActivitySection>
 
-        <ActivitySection
+        <ActivitySection id="quizzes"
           icon={ClipboardList}
           title="Quizzes"
           href="/quizzes"
@@ -396,7 +432,7 @@ async function CourseDetailsContent({ params }: CourseDetailsProps) {
           ))}
         </ActivitySection>
 
-        <ActivitySection
+        <ActivitySection id="materials"
           icon={FileText}
           title="Learning materials"
           href="/materials"
@@ -421,20 +457,30 @@ async function CourseDetailsContent({ params }: CourseDetailsProps) {
                   href={material.externalUrl}
                   target="_blank"
                   rel="noopener noreferrer"
-                  className="mt-2 inline-flex items-center gap-1 text-xs font-semibold text-blue-800 hover:underline"
+                  className="mt-2 inline-flex items-center gap-1 text-xs font-semibold text-[var(--brand-deep)] hover:underline"
                 >
                   Open resource <ExternalLink size={13} aria-hidden="true" />
                 </a>
+              ) : material.fileUrl ? (
+                <a
+                  href={`/api/private-documents/material/${material.id}`}
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  className="mt-2 inline-flex items-center gap-1 text-xs font-semibold text-[var(--brand-deep)] hover:underline"
+                >
+                  {material.fileName ? "Open " + material.fileName : "Open uploaded resource"}
+                  <ExternalLink size={13} aria-hidden="true" />
+                </a>
               ) : (
-                <p className="mt-2 text-xs text-slate-500">
-                  Resource link is unavailable.
+                <p className="mt-2 text-xs text-amber-700">
+                  No resource file or external link has been attached.
                 </p>
               )}
             </li>
           ))}
         </ActivitySection>
 
-        <ActivitySection
+        <ActivitySection id="announcements"
           icon={Megaphone}
           title="Announcements"
           href="/announcements"
@@ -464,7 +510,7 @@ async function CourseDetailsContent({ params }: CourseDetailsProps) {
           ))}
         </ActivitySection>
 
-        <ActivitySection
+        <ActivitySection id="attendance"
           icon={CalendarDays}
           title="Attendance sessions"
           href="/attendance"
@@ -495,7 +541,7 @@ async function CourseDetailsContent({ params }: CourseDetailsProps) {
           ))}
         </ActivitySection>
 
-        <ActivitySection
+        <ActivitySection id="forum"
           icon={MessagesSquare}
           title="Course forum"
           href={`/courses/${offering.id}/forum`}
@@ -506,12 +552,32 @@ async function CourseDetailsContent({ params }: CourseDetailsProps) {
           {null}
         </ActivitySection>
       </div>
+      </div>
     </main>
+  );
+}
+
+function CourseActivityMetric({
+  label,
+  value,
+  detail,
+}: {
+  label: string;
+  value: number;
+  detail: string;
+}) {
+  return (
+    <article className="rounded-xl border border-[var(--line)] bg-white p-4 shadow-[0_1px_2px_rgb(20_33_26/4%)]">
+      <p className="text-xs font-medium text-[var(--muted)]">{label}</p>
+      <p className="mt-1 text-2xl font-bold tabular-nums text-[var(--ink)]">{value}</p>
+      <p className="mt-1 text-xs text-[var(--muted)]">{detail}</p>
+    </article>
   );
 }
 
 function ActivitySection({
   icon: Icon,
+  id,
   title,
   href,
   emptyText,
@@ -519,6 +585,7 @@ function ActivitySection({
   hasItems,
   children,
 }: {
+  id: string;
   icon: LucideIcon;
   title: string;
   href: string;
@@ -528,18 +595,18 @@ function ActivitySection({
   children: ReactNode;
 }) {
   return (
-    <section className="rounded-xl border border-slate-200 bg-white p-5">
+    <section id={id} className="self-start min-w-0 rounded-xl border border-[var(--line)] bg-white p-5 shadow-[0_1px_2px_rgb(20_33_26/4%)]">
       <div className="flex items-center justify-between gap-3">
         <h2 className="flex items-center gap-2 font-semibold">
-          <Icon size={18} className="text-blue-800" aria-hidden="true" />
+          <Icon size={18} className="text-[var(--brand)]" aria-hidden="true" />
           {title}
         </h2>
-        <Link href={href} className="text-xs font-semibold text-blue-800 hover:underline">
+        <Link href={href} className="text-xs font-semibold text-[var(--brand-deep)] hover:underline">
           Open
         </Link>
       </div>
       {hasItems ? (
-        <ul className="mt-4 divide-y divide-slate-100">{children}</ul>
+        <ul className="mt-4 divide-y divide-[var(--line)]">{children}</ul>
       ) : (
         <p className="mt-3 text-sm text-slate-500">{emptyText}</p>
       )}
@@ -569,7 +636,7 @@ function formatDate(value: Date) {
 
 function CourseDetailsLoading() {
   return (
-    <main className="mx-auto max-w-6xl px-5 py-10" aria-busy="true">
+    <main className="workspace-page mx-auto max-w-[100rem] px-5 py-10" aria-busy="true">
       <div className="h-5 w-48 animate-pulse rounded bg-slate-200" />
       <div className="mt-8 h-40 animate-pulse rounded-2xl bg-slate-100" />
       <div className="mt-5 grid gap-4 md:grid-cols-2">

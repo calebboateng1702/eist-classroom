@@ -10,6 +10,7 @@ import {
 import { getCurrentUser } from "@/lib/current-user";
 import { prisma } from "@/lib/prisma";
 import { WorkspaceHeader as WorkspaceNavigationHeader } from "@/app/workspace-header";
+import { PageSkeleton } from "@/components/ui/workspace-skeleton";
 
 export default function AssignmentsPage() {
   return (
@@ -138,22 +139,65 @@ async function StaffAssignments({
       })
     : [];
 
+  const publishedCount = assignments.filter(
+    (assignment) => Boolean(assignment.publishedAt),
+  ).length;
+  const draftCount = assignments.length - publishedCount;
+  const submissionCount = assignments.reduce(
+    (total, assignment) => total + assignment.submissions.length,
+    0,
+  );
+  const awaitingReviewCount = assignments.reduce(
+    (total, assignment) =>
+      total +
+      assignment.submissions.filter(
+        (submission) => !submission.feedback.length,
+      ).length,
+    0,
+  );
+
   return (
-    <main className="workspace-page mx-auto min-h-screen max-w-6xl px-5 py-8 text-slate-900 sm:px-8 sm:py-10">
+    <main className="workspace-page mx-auto min-h-screen max-w-[100rem] px-5 py-8 text-slate-900 sm:px-8 sm:py-10">
       <WorkspaceHeader subtitle="Assignment management" />
-      <div className="mt-7 grid gap-6">
-        <CreateAssignmentForm offerings={offerings} />
+      <section className="border-b border-[var(--line)] pb-6">
+        <p className="text-sm font-semibold text-[var(--brand)]">Lecturer workspace</p>
+        <h1 className="mt-1 text-2xl font-bold text-[var(--ink)] sm:text-3xl">
+          Assignment management
+        </h1>
+        <p className="mt-2 max-w-2xl text-sm leading-6 text-[var(--muted)]">
+          Create coursework, publish instructions, review student submissions and record grades across your assigned courses.
+        </p>
+      </section>
+
+      <section aria-label="Assignment overview" className="mt-5 grid gap-3 sm:grid-cols-2 xl:grid-cols-4">
+        <AssignmentOverviewMetric label="Total assignments" value={assignments.length} detail="Across assigned courses" />
+        <AssignmentOverviewMetric label="Published" value={publishedCount} detail="Visible to enrolled students" />
+        <AssignmentOverviewMetric label="Drafts" value={draftCount} detail="Visible to staff only" />
+        <AssignmentOverviewMetric label="Awaiting review" value={awaitingReviewCount} detail={`${submissionCount} total submissions received`} />
+      </section>
+
+      <div className="mt-6 grid gap-5">
+        <details className="workspace-disclosure rounded-xl border border-[color:var(--line)] bg-white">
+          <summary className="flex cursor-pointer list-none items-center justify-between gap-3 px-4 py-4 text-sm font-semibold text-[var(--brand-deep)] [&::-webkit-details-marker]:hidden">
+            <span>
+              <span className="block">Create a new assignment</span>
+              <span className="mt-0.5 block text-xs font-normal text-[var(--muted)]">Choose a course, set instructions, marks and a submission deadline</span>
+            </span>
+            <span className="shrink-0 rounded-lg bg-[var(--brand-tint)] px-3 py-2 text-xs font-semibold">New assignment</span>
+          </summary>
+          <div className="border-t border-[color:var(--line)] p-4"><CreateAssignmentForm offerings={offerings} /></div>
+        </details>
         <section>
           <div className="mb-4">
-            <h1 className="text-xl font-semibold">Assignments and submissions</h1>
-            <p className="mt-1 text-sm text-slate-500">
+            <h2 className="text-lg font-semibold text-[var(--ink)]">Assignments and submissions</h2>
+            <p className="mt-1 text-sm text-[var(--muted)]">
               Drafts are visible only to staff. Published assignments are
               visible to currently enrolled students. Text submissions and
               grading feedback are recorded in the audit log.
             </p>
           </div>
           {assignments.length ? (
-            <div className="space-y-5">
+            <div className="grid items-start gap-4 xl:grid-cols-2">
               {assignments.map((assignment) => (
                 <article
                   key={assignment.id}
@@ -190,17 +234,32 @@ async function StaffAssignments({
                       </p>
                     ) : null}
                   </div>
-                  <div className="mt-4 whitespace-pre-wrap rounded-lg bg-slate-50 p-4 text-sm leading-6 text-slate-700">
-                    {assignment.instructions}
-                  </div>
+                  <details className="mt-4 rounded-lg border border-slate-200 bg-slate-50">
+                    <summary className="flex cursor-pointer list-none items-center justify-between gap-3 px-4 py-3 text-sm font-semibold text-slate-700 [&::-webkit-details-marker]:hidden">
+                      <span>Assignment instructions</span>
+                      <span className="text-xs font-medium text-[#006b3f]">View full brief</span>
+                    </summary>
+                    <div className="border-t border-slate-200 px-4 py-3">
+                      <p className="whitespace-pre-wrap text-sm leading-6 text-slate-700">
+                        {assignment.instructions}
+                      </p>
+                    </div>
+                  </details>
                   {!assignment.publishedAt ? (
-                    <PublishAssignmentButton assignmentId={assignment.id} />
+                    <div className="mt-4">
+                      <PublishAssignmentButton assignmentId={assignment.id} />
+                    </div>
                   ) : null}
                   {assignment.publishedAt ? (
-                    <div className="mt-5 border-t border-slate-100 pt-4">
-                      <h3 className="text-sm font-semibold">Student work</h3>
+                    <details className="mt-5 border-t border-slate-100 pt-4">
+                      <summary className="flex cursor-pointer list-none items-center justify-between gap-3 py-1 text-sm font-semibold text-slate-800 [&::-webkit-details-marker]:hidden">
+                        <span>Student work</span>
+                        <span className="rounded-full bg-[var(--brand-tint)] px-2.5 py-1 text-xs font-semibold text-[var(--brand-deep)]">
+                          {assignment.submissions.length} {assignment.submissions.length === 1 ? "submission" : "submissions"}
+                        </span>
+                      </summary>
                       {assignment.submissions.length ? (
-                        <div className="mt-3 space-y-4">
+                        <div className="mt-3 space-y-3">
                           {assignment.submissions.map((submission) => {
                             const latestFeedback = submission.feedback[0];
                             return (
@@ -250,11 +309,11 @@ async function StaffAssignments({
                           ) : null}
                         </div>
                       ) : (
-                        <p className="mt-2 text-sm text-slate-500">
+                        <p className="mt-3 rounded-lg bg-slate-50 px-4 py-3 text-sm text-slate-500">
                           No submissions have been received.
                         </p>
                       )}
-                    </div>
+                    </details>
                   ) : null}
                 </article>
               ))}
@@ -267,6 +326,24 @@ async function StaffAssignments({
         </section>
       </div>
     </main>
+  );
+}
+
+function AssignmentOverviewMetric({
+  label,
+  value,
+  detail,
+}: {
+  label: string;
+  value: number;
+  detail: string;
+}) {
+  return (
+    <article className="rounded-xl border border-[var(--line)] bg-white p-4 shadow-[0_1px_2px_rgb(20_33_26/4%)]">
+      <p className="text-xs font-medium text-[var(--muted)]">{label}</p>
+      <p className="mt-1 text-2xl font-bold tabular-nums text-[var(--ink)]">{value}</p>
+      <p className="mt-1 text-xs text-[var(--muted)]">{detail}</p>
+    </article>
   );
 }
 
@@ -354,19 +431,36 @@ async function StudentAssignments({ userId }: { userId: string }) {
     : [];
 
   return (
-    <main className="workspace-page mx-auto min-h-screen max-w-4xl px-5 py-8 text-slate-900 sm:px-8 sm:py-10">
+    <main className="workspace-page mx-auto min-h-screen max-w-6xl px-5 py-8 text-slate-900 sm:px-8 sm:py-10">
       <WorkspaceHeader subtitle={`Assignments · ${student.studentNumber}`} />
-      <section className="mt-7">
-        <div className="mb-4">
-          <h1 className="text-xl font-semibold">Your assignments</h1>
-          <p className="mt-1 text-sm text-slate-500">
-            Only assignments for your active class and academic-year
-            enrolments are shown. Late submissions are accepted and marked
-            accordingly.
-          </p>
+      <section className="mt-8">
+        <div className="overflow-hidden rounded-2xl bg-[#073b2a] px-6 py-7 text-white shadow-sm sm:px-8">
+          <div className="flex flex-col justify-between gap-5 sm:flex-row sm:items-end">
+            <div>
+              <p className="text-xs font-semibold uppercase tracking-[0.18em] text-emerald-200">Learning workspace</p>
+              <h1 className="mt-2 text-2xl font-bold tracking-tight sm:text-3xl">Assignment centre</h1>
+              <p className="mt-2 max-w-2xl text-sm leading-6 text-emerald-50/80">
+                View your coursework, submit your work and follow feedback from your lecturers.
+              </p>
+            </div>
+            <div className="rounded-xl border border-white/15 bg-white/10 px-4 py-3 text-sm">
+              <p className="text-emerald-100/70">Student ID</p>
+              <p className="mt-1 font-semibold">{student.studentNumber}</p>
+            </div>
+          </div>
+        </div>
+        <div className="mt-5 grid grid-cols-2 gap-3 lg:grid-cols-4">
+          <div className="rounded-xl border border-slate-200 bg-white p-4 shadow-sm"><p className="text-xs font-medium text-slate-500">Total assignments</p><p className="mt-2 text-2xl font-bold text-slate-900">{assignments.length}</p></div>
+          <div className="rounded-xl border border-slate-200 bg-white p-4 shadow-sm"><p className="text-xs font-medium text-slate-500">Submitted</p><p className="mt-2 text-2xl font-bold text-emerald-700">{assignments.filter((item) => item.submissions[0]).length}</p></div>
+          <div className="rounded-xl border border-slate-200 bg-white p-4 shadow-sm"><p className="text-xs font-medium text-slate-500">Awaiting submission</p><p className="mt-2 text-2xl font-bold text-blue-700">{assignments.filter((item) => !item.submissions[0] && (!item.dueAt || item.dueAt >= now)).length}</p></div>
+          <div className="rounded-xl border border-slate-200 bg-white p-4 shadow-sm"><p className="text-xs font-medium text-slate-500">Past due</p><p className="mt-2 text-2xl font-bold text-amber-700">{assignments.filter((item) => !item.submissions[0] && item.dueAt !== null && item.dueAt < now).length}</p></div>
+        </div>
+        <div className="mb-5 mt-8">
+          <h2 className="text-lg font-bold tracking-tight text-slate-900">Your coursework</h2>
+          <p className="mt-1 text-sm text-slate-500">Only assignments for your active class and academic-year enrolments are shown. Late submissions are accepted and marked accordingly.</p>
         </div>
         {assignments.length ? (
-          <div className="space-y-4">
+          <div className="grid gap-5">
             {assignments.map((assignment) => {
               const submission = assignment.submissions[0];
               const feedback = submission?.feedback[0];
@@ -375,9 +469,9 @@ async function StudentAssignments({ userId }: { userId: string }) {
               return (
                 <article
                   key={assignment.id}
-                  className="rounded-xl border border-slate-200 bg-white p-5 sm:p-6"
+                  className="overflow-hidden rounded-2xl border border-slate-200 bg-white shadow-sm transition-shadow hover:shadow-md"
                 >
-                  <div className="flex flex-wrap items-start justify-between gap-3">
+                  <div className="flex flex-wrap items-start justify-between gap-4 border-b border-slate-100 px-5 py-5 sm:px-7">
                     <div>
                       <h2 className="font-semibold">{assignment.title}</h2>
                       <p className="mt-1 text-sm text-slate-600">
@@ -403,11 +497,12 @@ async function StudentAssignments({ userId }: { userId: string }) {
                       <StatusBadge status="Not started" />
                     )}
                   </div>
-                  <div className="mt-4 whitespace-pre-wrap rounded-lg bg-slate-50 p-4 text-sm leading-6 text-slate-700">
+                  <div className="px-5 pb-6 sm:px-7">
+                  <div className="whitespace-pre-wrap rounded-xl border border-slate-100 bg-slate-50/80 p-4 text-sm leading-7 text-slate-700">
                     {assignment.instructions}
                   </div>
                   {feedback ? (
-                    <div className="mt-4 rounded-lg border border-blue-100 bg-blue-50 p-4">
+                    <div className="mt-4 rounded-xl border border-blue-100 bg-blue-50 p-4">
                       <p className="text-sm font-semibold text-blue-950">
                         Latest feedback
                         {feedback.score !== null
@@ -421,13 +516,14 @@ async function StudentAssignments({ userId }: { userId: string }) {
                       ) : null}
                     </div>
                   ) : null}
-                  <StudentSubmissionForm
+                  <div className="mt-4"><StudentSubmissionForm
                     assignmentId={assignment.id}
                     status={submission?.status}
                     content={submission?.content}
                     submissionId={submission?.id}
                     fileName={submission?.fileName}
-                  />
+                  /></div>
+                  </div>
                 </article>
               );
             })}
@@ -465,20 +561,14 @@ function StatusBadge({ status }: { status: string }) {
 
 function EmptyState({ children }: { children: ReactNode }) {
   return (
-    <p className="mt-3 rounded-xl border border-slate-200 bg-white px-4 py-5 text-sm text-slate-500">
+    <p className="mt-3 rounded-2xl border border-dashed border-slate-300 bg-white px-6 py-10 text-center text-sm text-slate-500">
       {children}
     </p>
   );
 }
 
 function AssignmentsLoading() {
-  return (
-    <main className="mx-auto max-w-4xl px-5 py-10" aria-busy="true">
-      <div className="h-5 w-48 animate-pulse rounded bg-slate-200" />
-      <div className="mt-8 h-48 animate-pulse rounded-xl bg-slate-100" />
-      <span className="sr-only">Loading assignments</span>
-    </main>
-  );
+  return <PageSkeleton rows={5} />;
 }
 
 function formatDate(date: Date) {

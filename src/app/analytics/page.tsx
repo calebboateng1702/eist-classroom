@@ -21,6 +21,7 @@ import {
   type AnalyticsChartMetric,
 } from "@/app/analytics/charts";
 import { WorkspaceHeader } from "@/app/workspace-header";
+import { PageSkeleton } from "@/components/ui/workspace-skeleton";
 import {
   averageSummaries,
   classifyStudentPerformance,
@@ -70,9 +71,7 @@ export default function AnalyticsPage() {
   return (
     <Suspense
       fallback={
-        <main className="flex min-h-screen items-center justify-center bg-[#f8faf7] px-5">
-          <p className="text-sm text-slate-500">Loading academic analytics...</p>
-        </main>
+        <PageSkeleton rows={4} />
       }
     >
       <AnalyticsContent />
@@ -1136,31 +1135,31 @@ function AnalyticsSectionNav() {
   ];
 
   return (
-    <aside className="h-fit rounded-2xl border border-slate-200 bg-white p-3 shadow-sm lg:sticky lg:top-5">
-      <p className="px-3 py-2 text-xs font-bold uppercase tracking-[0.14em] text-slate-400">
-        Dashboard
+    <aside className="h-fit rounded-xl border border-[#dde3dd] bg-white p-3 shadow-sm lg:sticky lg:top-20">
+      <p className="px-3 py-2 text-[11px] font-bold uppercase tracking-[0.12em] text-[#5a6860]">
+        Analytics sections
       </p>
-      <nav aria-label="Analytics dashboard sections" className="dashboard-sidebar-nav flex gap-1 overflow-x-auto lg:block">
+      <nav aria-label="Analytics dashboard sections" className="flex gap-1 overflow-x-auto lg:block">
         {sections.map(({ href, label, icon: Icon }, index) => (
           <a
             key={href}
             href={href}
             aria-current={index === 0 ? "location" : undefined}
-            className={`inline-flex shrink-0 items-center gap-2.5 rounded-xl px-3 py-2.5 text-sm font-semibold transition lg:flex ${
+            className={`inline-flex min-h-10 shrink-0 items-center gap-2.5 rounded-lg px-3 py-2.5 text-sm font-medium transition lg:flex ${
               index === 0
-                ? "bg-blue-700 text-white shadow-sm hover:bg-blue-800"
-                : "text-slate-600 hover:bg-blue-50 hover:text-blue-800"
+                ? "bg-[#e6f3ea] font-semibold text-[#006b3f]"
+                : "text-[#5a6860] hover:bg-[#e6f3ea] hover:text-[#004b2b]"
             }`}
           >
-            <Icon size={16} aria-hidden="true" />
+            <Icon size={17} strokeWidth={1.8} aria-hidden="true" />
             {label}
           </a>
         ))}
         <Link
           href="/reports"
-          className="inline-flex shrink-0 items-center gap-2.5 rounded-xl px-3 py-2.5 text-sm font-semibold text-slate-600 transition hover:bg-blue-50 hover:text-blue-800 lg:flex"
+          className="inline-flex min-h-10 shrink-0 items-center gap-2.5 rounded-lg px-3 py-2.5 text-sm font-medium text-[#5a6860] transition hover:bg-[#e6f3ea] hover:text-[#004b2b] lg:flex"
         >
-          <ClipboardCheck size={16} aria-hidden="true" />
+          <ClipboardCheck size={17} strokeWidth={1.8} aria-hidden="true" />
           Reports
         </Link>
       </nav>

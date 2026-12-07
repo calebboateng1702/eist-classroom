@@ -13,7 +13,7 @@ import {
 } from "@/app/attendance/actions";
 
 const inputClassName =
-  "mt-1.5 w-full rounded-lg border border-slate-300 bg-white px-3 py-2.5 text-sm text-slate-900 outline-none focus:border-blue-700 focus:ring-2 focus:ring-blue-100";
+  "mt-1.5 w-full rounded-lg border border-slate-300 bg-white px-3 py-2.5 text-sm text-slate-900 outline-none focus:border-[#006b3f] focus:ring-2 focus:ring-emerald-100";
 
 type OfferingOption = {
   id: string;
@@ -34,7 +34,7 @@ export function CreateAttendanceForm({
   );
 
   return (
-    <section className="rounded-xl border border-slate-200 bg-white p-5 sm:p-6">
+    <section className="rounded-xl border border-[var(--line)] bg-white p-4 shadow-[0_1px_2px_rgb(20_33_26/4%)] sm:p-5">
       <div className="mb-5">
         <h2 className="font-semibold">Create attendance session</h2>
         <p className="mt-1 text-sm leading-5 text-slate-500">
@@ -43,8 +43,8 @@ export function CreateAttendanceForm({
         </p>
       </div>
       {offerings.length ? (
-        <form action={formAction} className="space-y-4">
-          <label className="block text-sm font-medium text-slate-700">
+        <form action={formAction} className="grid gap-4 sm:grid-cols-2">
+          <label className="block text-sm font-medium text-slate-700 sm:col-span-2">
             Course offering
             <select
               name="courseOfferingId"
@@ -63,7 +63,7 @@ export function CreateAttendanceForm({
               ))}
             </select>
           </label>
-          <label className="block text-sm font-medium text-slate-700">
+          <label className="block text-sm font-medium text-slate-700 sm:col-span-2">
             Session title
             <input
               name="title"
@@ -74,7 +74,7 @@ export function CreateAttendanceForm({
               placeholder="e.g. Week 4 lecture"
             />
           </label>
-          <div className="grid gap-4 sm:grid-cols-2">
+          <div className="grid gap-4 sm:col-span-2 sm:grid-cols-2">
             <label className="block text-sm font-medium text-slate-700">
               Starts (Ghana time, GMT)
               <input
@@ -94,15 +94,18 @@ export function CreateAttendanceForm({
               />
             </label>
           </div>
-          <ActionMessage state={state} />
+          <div className="sm:col-span-2">
+            <ActionMessage state={state} />
+          </div>
           <button
             type="submit"
             disabled={isPending}
-            className="rounded-lg bg-[#006b3f] px-4 py-2.5 text-sm font-semibold text-white transition hover:bg-[#005531] focus:outline-none focus:ring-2 focus:ring-blue-700 focus:ring-offset-2 disabled:cursor-wait disabled:opacity-60"
+            className="w-fit rounded-lg bg-[#006b3f] px-4 py-2.5 text-sm font-semibold text-white transition hover:bg-[#005531] focus:outline-none focus:ring-2 focus:ring-[#006b3f] focus:ring-offset-2 disabled:cursor-wait disabled:opacity-60"
           >
             {isPending ? "Creating..." : "Create session"}
           </button>
           {state.qrToken ? (
+            <div className="sm:col-span-2">
             <QrCodePanel
               key={state.qrToken}
               token={state.qrToken}
@@ -110,6 +113,7 @@ export function CreateAttendanceForm({
               sessionId={state.sessionId ?? ""}
               title="Share this QR code with enrolled students"
             />
+            </div>
           ) : null}
         </form>
       ) : (
@@ -142,7 +146,7 @@ export function ManualAttendanceForm({
   );
 
   return (
-    <form action={formAction} className="grid gap-2 border-b border-slate-100 py-3 last:border-0 sm:grid-cols-[minmax(160px,1fr)_180px_minmax(140px,1fr)_auto] sm:items-end">
+    <form action={formAction} className="grid min-w-0 gap-3 py-3 sm:grid-cols-[minmax(150px,1.05fr)_minmax(130px,0.8fr)_minmax(160px,1.15fr)_auto] sm:items-end">
       <input type="hidden" name="sessionId" value={sessionId} />
       <input type="hidden" name="studentId" value={student.id} />
       <div>
