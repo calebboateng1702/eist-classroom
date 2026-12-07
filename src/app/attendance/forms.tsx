@@ -44,7 +44,7 @@ export function CreateAttendanceForm({
       </div>
       {offerings.length ? (
         <form action={formAction} className="grid gap-4 sm:grid-cols-2">
-          <label className="block text-sm font-medium text-slate-700">
+          <label className="block text-sm font-medium text-slate-700 sm:col-span-2">
             Course offering
             <select
               name="courseOfferingId"
@@ -63,7 +63,7 @@ export function CreateAttendanceForm({
               ))}
             </select>
           </label>
-          <label className="block text-sm font-medium text-slate-700">
+          <label className="block text-sm font-medium text-slate-700 sm:col-span-2">
             Session title
             <input
               name="title"
