@@ -538,7 +538,7 @@ async function StaffQuizzes({
                                   </p>
                                 ) : null}
                               </div>
-                            </div>
+                            </summary>
                             {manualAnswersBySession.get(attempt.id)?.map((answer) => {
                               const videoResponse =
                                 typeof answer.response === "object" &&
