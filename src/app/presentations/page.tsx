@@ -160,7 +160,6 @@ async function PresentationsContent() {
               the course offering roster.
             </p>
           </div>
-          </div>
           <div className="space-y-5 px-5 py-6 sm:px-7">
           {offerings.length ? (
             <PresentationAssessmentForm offerings={offerings} />
