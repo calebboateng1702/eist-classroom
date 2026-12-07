@@ -298,6 +298,12 @@ async function StaffAttendance({
                     .map(({ entry }) => entry.ipAddress)
                     .filter((ipAddress): ipAddress is string => Boolean(ipAddress)),
                 );
+                const presentCount = session.records.filter((record) =>
+                  ["PRESENT", "LATE"].includes(record.status),
+                ).length;
+                const absentCount = session.records.filter(
+                  (record) => record.status === "ABSENT",
+                ).length;
 
                 return (
                   <article
@@ -350,15 +356,33 @@ async function StaffAttendance({
                       isOpen={session.isOpen}
                     />
 
-                    <div className="mt-5 border-t border-slate-100 pt-4">
-                      <h3 className="text-sm font-semibold">Class attendance</h3>
+                    <section className="mt-5 rounded-xl border border-[var(--line)] bg-[var(--surface-soft)] p-3 sm:p-4">
+                      <div className="flex flex-wrap items-center justify-between gap-3">
+                        <div>
+                          <h3 className="text-sm font-semibold text-[var(--ink)]">Class register</h3>
+                          <p className="mt-1 text-xs text-[var(--muted)]">
+                            Review and record each student&apos;s attendance
+                          </p>
+                        </div>
+                        <div className="flex flex-wrap gap-2 text-xs">
+                          <span className="rounded-full bg-emerald-50 px-2.5 py-1 font-semibold text-emerald-800">
+                            {presentCount} present / late
+                          </span>
+                          <span className="rounded-full bg-rose-50 px-2.5 py-1 font-semibold text-rose-700">
+                            {absentCount} absent
+                          </span>
+                          <span className="rounded-full bg-white px-2.5 py-1 font-semibold text-slate-600 ring-1 ring-slate-200">
+                            {sessionEnrollments.length} enrolled
+                          </span>
+                        </div>
+                      </div>
                       {sessionEnrollments.length ? (
-                        <div className="mt-2">
+                        <div className="mt-3 divide-y divide-[var(--line)] overflow-hidden rounded-lg border border-[var(--line)] bg-white">
                           {sessionEnrollments.map(({ student }) => {
                             const record = records?.get(student.id);
 
                             return (
-                              <div key={student.id}>
+                              <div key={student.id} className="px-3 py-2 sm:px-4">
                                 <ManualAttendanceForm
                                   sessionId={session.id}
                                   student={{
@@ -370,12 +394,12 @@ async function StaffAttendance({
                                   currentStatus={record?.status}
                                 />
                                 {record ? (
-                                  <p className="pb-2 text-[11px] text-slate-400 sm:pl-1">
-                                    Current: {record.status.replaceAll("_", " ")}{" "}
-                                    via {record.method.replaceAll("_", " ")} at{" "}
+                                  <p className="pb-1 text-[11px] leading-5 text-[var(--muted)] sm:pl-1">
+                                    Saved as {record.status.replaceAll("_", " ")} via{" "}
+                                    {record.method.replaceAll("_", " ")} ·{" "}
                                     {formatDate(record.markedAt)}
                                     {record.overrideReason
-                                      ? ` — ${record.overrideReason}`
+                                      ? ` · ${record.overrideReason}`
                                       : ""}
                                   </p>
                                 ) : null}
@@ -384,12 +408,11 @@ async function StaffAttendance({
                           })}
                         </div>
                       ) : (
-                        <p className="mt-2 text-sm text-slate-500">
-                          No active students are enrolled in this class and
-                          academic year.
+                        <p className="mt-3 rounded-lg border border-dashed border-[var(--line-strong)] bg-white px-4 py-6 text-center text-sm text-[var(--muted)]">
+                          No active students are enrolled in this class and academic year.
                         </p>
                       )}
-                    </div>
+                    </section>
                     {qrAudit.length ? (
                       <details className="mt-4 rounded-lg border border-amber-200 bg-amber-50/60 p-4">
                         <summary className="cursor-pointer text-sm font-semibold text-slate-800">
